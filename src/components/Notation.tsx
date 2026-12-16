@@ -18,7 +18,7 @@ interface Props {
   rhythm: Rhythm;
   /** Index (in the flattened rhythm) of the event being played now. */
   current?: number;
-  /** Keep the restart bar visible while paused or counting in. */
+  /** Keep the requested bar visible when playback is inactive. */
   focusMeasure?: number;
   /** Taps to draw where they happened. */
   taps?: readonly TapDot[];
@@ -64,7 +64,7 @@ function drawRhythm(
   host: HTMLDivElement,
   rhythm: Rhythm,
   width: number,
-): { geoms: MeasureGeometry[]; rowPx: number } {
+) {
   // Draw in a smaller logical space and scale up: bigger, easier-to-read notes on phones.
   const scale = width < 420 ? 1.15 : 1.35;
   const logical = width / scale;
@@ -79,6 +79,8 @@ function drawRhythm(
   const perMeasure = measureTicks(rhythm.time);
   const geoms: MeasureGeometry[] = [];
   const backgrounds: SVGElement[] = [];
+  const glyphs: (SVGElement | undefined)[] = [];
+  const misses = new Map<number, SVGCircleElement>();
   let flatIndex = 0;
 
   rhythm.measures.forEach((events, m) => {
@@ -98,7 +100,7 @@ function drawRhythm(
     stave.setContext(ctx).draw();
     const lineY = stave.getYForLine(2);
 
-    const num = svgEl('text', { x: 6, y: lineY - 8, class: 'measure-num' });
+    const num = svgEl('text', { x: 23, y: lineY - 8, 'text-anchor': 'end', class: 'measure-num' });
     num.textContent = String(m + 1);
     svg.appendChild(num);
 
@@ -121,12 +123,14 @@ function drawRhythm(
     const centre = (n: StaveNote) => (n.getNoteHeadBeginX() + n.getNoteHeadEndX()) / 2;
     notes.forEach((note, k) => {
       const ev = flat[first + k];
-      note.getSVGElement()?.classList.add('ev', `ev-${ev.index}`);
+      const glyph = note.getSVGElement();
+      glyph?.classList.add('ev');
+      glyphs[ev.index] = glyph;
       // Hollow circle under each sounding note, shown only if the note was missed.
       if (!ev.event.rest) {
-        svg.appendChild(
-          svgEl('circle', { cx: centre(note), cy: dotY, r: DOT_R, class: `missed-mark missed-${ev.index}` }),
-        );
+        const mark = svgEl('circle', { cx: centre(note), cy: dotY, r: DOT_R, class: 'missed-mark' });
+        svg.appendChild(mark);
+        misses.set(ev.index, mark);
       }
     });
 
@@ -142,19 +146,43 @@ function drawRhythm(
 
   // Row backgrounds go underneath everything else.
   svg.prepend(...backgrounds);
-  svg.appendChild(svgEl('g', { class: 'tap-layer' }));
-  return { geoms, rowPx: ROW_H * scale };
+  const layer = svgEl('g', { class: 'tap-layer' });
+  svg.appendChild(layer);
+
+  // A new hit can reassign an earlier double tap. Leave unchanged SVG dots in place.
+  let previous: readonly TapDot[] = [];
+  let previousMisses: ReadonlySet<number> = new Set();
+  function updateMarks(taps: readonly TapDot[] = [], missed: ReadonlySet<number> = new Set()) {
+    if (missed !== previousMisses) {
+      for (const i of previousMisses) if (!missed.has(i)) misses.get(i)?.classList.remove('on');
+      for (const i of missed) if (!previousMisses.has(i)) misses.get(i)?.classList.add('on');
+      previousMisses = missed;
+    }
+    if (taps === previous) return;
+    while (layer.childElementCount > taps.length) layer.lastElementChild!.remove();
+    taps.forEach((tap, i) => {
+      const prev = previous[i];
+      if (prev && prev.tick === tap.tick && prev.noteTick === tap.noteTick && prev.grade === tap.grade) return;
+      const p = tickToPoint(geoms, tap.tick, tap.noteTick);
+      if (!p) return;
+      const dot = svgEl('circle', { cx: p.x, cy: p.y, r: DOT_R, class: `tap-dot ${tap.grade}` });
+      const old = layer.children[i];
+      if (old) old.replaceWith(dot);
+      else layer.appendChild(dot);
+    });
+    previous = taps;
+  }
+  return { glyphs, backgrounds, updateMarks, rowPx: ROW_H * scale };
 }
 
 /** Renders a rhythm one measure per row on a single-line staff, scrolling to follow the playhead. */
 export function Notation({ rhythm, current, focusMeasure, taps, missed }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const geomsRef = useRef<MeasureGeometry[]>([]);
   const [width, setWidth] = useState(0);
   const [ready, setReady] = useState(false);
-  const [rendered, setRendered] = useState(0);
-  const [rowPx, setRowPx] = useState(0);
+  const [drawing, setDrawing] = useState<ReturnType<typeof drawRhythm> | null>(null);
+  const rowPx = drawing?.rowPx;
 
   const flat = useMemo(() => flatten(rhythm), [rhythm]);
   const currentMeasure = current === undefined ? undefined : flat[current]?.measure;
@@ -176,30 +204,25 @@ export function Notation({ rhythm, current, focusMeasure, taps, missed }: Props)
     if (!host || !ready || width < 100) return;
     host.querySelector('svg')?.remove();
     try {
-      const out = drawRhythm(host, rhythm, width);
-      geomsRef.current = out.geoms;
-      setRowPx(out.rowPx);
+      setDrawing(drawRhythm(host, rhythm, width));
     } catch (err) {
       console.error('Notation render failed', err);
-      geomsRef.current = [];
+      setDrawing(null);
       host.querySelector('svg')?.remove();
     }
-    setRendered((n) => n + 1);
   }, [rhythm, width, ready]);
 
-  // Current note and current row highlight.
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    host.querySelectorAll('.ev').forEach((el) => {
-      const m = /ev-(\d+)/.exec(el.getAttribute('class') ?? '');
-      if (m) el.classList.toggle('current', Number(m[1]) === current);
-    });
-    host.querySelectorAll('.row-bg').forEach((el) => {
-      const m = /row-(\d+)/.exec(el.getAttribute('class') ?? '');
-      if (m) el.classList.toggle('current', Number(m[1]) === currentMeasure);
-    });
-  }, [current, currentMeasure, rendered]);
+    if (!drawing || current === undefined || currentMeasure === undefined) return;
+    const glyph = drawing.glyphs[current];
+    const row = drawing.backgrounds[currentMeasure];
+    glyph?.classList.add('current');
+    row.classList.add('current');
+    return () => {
+      glyph?.classList.remove('current');
+      row.classList.remove('current');
+    };
+  }, [current, currentMeasure, drawing]);
 
   // Keep the next bar visible when space allows. Reposition on rotation as well.
   const followMeasure = currentMeasure ?? focusMeasure;
@@ -220,24 +243,9 @@ export function Notation({ rhythm, current, focusMeasure, taps, missed }: Props)
     if (!taps?.length && followMeasure === undefined) viewportRef.current?.scrollTo({ top: 0 });
   }, [taps, followMeasure]);
 
-  // Missed notes and tap dots.
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    host.querySelectorAll('.missed-mark').forEach((el) => {
-      const m = /missed-(\d+)/.exec(el.getAttribute('class') ?? '');
-      if (m) el.classList.toggle('on', missed?.has(Number(m[1])) ?? false);
-    });
-    const layer = host.querySelector('.tap-layer');
-    if (!layer) return;
-    layer.replaceChildren(
-      ...(taps ?? []).flatMap((t) => {
-        const p = tickToPoint(geomsRef.current, t.tick, t.noteTick);
-        if (!p) return [];
-        return [svgEl('circle', { cx: p.x, cy: p.y, r: DOT_R, class: `tap-dot ${t.grade}` })];
-      }),
-    );
-  }, [taps, missed, rendered]);
+    drawing?.updateMarks(taps, missed);
+  }, [taps, missed, drawing]);
 
   const height = rowPx ? `calc(${rowPx}px * min(var(--rows, 3), ${rhythm.measures.length}))` : undefined;
   return (

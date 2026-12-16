@@ -10,6 +10,8 @@ export interface MetronomeOptions {
   maxBeats?: number;
   /** Return false to keep a beat silent without changing the duration. */
   audible?: (index: number) => boolean;
+  /** Sorted demonstration notes in seconds from the first count-in click. */
+  preview?: readonly number[];
   /** Extra time to receive latency-corrected taps after the last beat interval. */
   tailS?: number;
   /** Called when the full duration has been heard. */
@@ -22,7 +24,8 @@ const SCHEDULE_AHEAD_S = 0.12;
 export class Metronome {
   private timer: ReturnType<typeof setInterval> | null = null;
   private scheduled = new Set<AudioScheduledSourceNode>();
-  private nextTime = 0;
+  private first = 0;
+  private previewIndex = 0;
   private index = 0;
   private readonly engine: AudioEngine;
   private readonly opts: MetronomeOptions;
@@ -39,12 +42,12 @@ export class Metronome {
   /** Returns the audio-clock time of the first beat, including the start delay. */
   start(delayS = 0.3): number {
     this.stop();
-    const first = this.engine.ctx.currentTime + delayS;
-    this.nextTime = first;
+    this.first = this.engine.ctx.currentTime + delayS;
+    this.previewIndex = 0;
     this.index = 0;
     this.timer = setInterval(() => this.tick(), LOOKAHEAD_MS);
     this.tick();
-    return first;
+    return this.first;
   }
 
   stop(): void {
@@ -54,21 +57,30 @@ export class Metronome {
     this.scheduled.clear();
   }
 
+  private track(nodes: AudioScheduledSourceNode[]) {
+    for (const node of nodes) {
+      this.scheduled.add(node);
+      node.onended = () => this.scheduled.delete(node);
+    }
+  }
+
   private tick(): void {
-    const { ctx } = this.engine;
-    const { bpm, beatsPerBar, maxBeats = Infinity, onEnd, tailS = 0 } = this.opts;
+    const { bpm, beatsPerBar, maxBeats = Infinity, onEnd, tailS = 0, preview } = this.opts;
     const period = 60 / bpm;
-    while (this.index < maxBeats && this.nextTime < ctx.currentTime + SCHEDULE_AHEAD_S) {
+    const horizon = this.engine.ctx.currentTime + SCHEDULE_AHEAD_S;
+    while (this.index < maxBeats && this.first + this.index * period < horizon) {
       if (this.opts.audible?.(this.index) ?? true) {
-        for (const node of this.engine.beat(this.nextTime, this.index % beatsPerBar === 0)) {
-          this.scheduled.add(node);
-          node.onended = () => this.scheduled.delete(node);
-        }
+        this.track(this.engine.beat(this.first + this.index * period, this.index % beatsPerBar === 0));
       }
-      this.nextTime += period;
       this.index++;
     }
-    if (this.index === maxBeats && this.engine.audibleNow() >= this.nextTime + tailS) {
+    // A long preview only needs the nodes that are about to sound.
+    if (preview) {
+      while (this.previewIndex < preview.length && this.first + preview[this.previewIndex] < horizon) {
+        this.track(this.engine.rhythmNote(this.first + preview[this.previewIndex++]));
+      }
+    }
+    if (this.index === maxBeats && this.engine.audibleNow() >= this.first + maxBeats * period + tailS) {
       this.stop();
       onEnd?.();
     }

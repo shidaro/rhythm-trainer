@@ -2,11 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AudioEngine } from './engine';
 import { Metronome } from './metronome';
 
-function setup(bpm: number, tailS = 0, maxBeats = 4) {
+function setup(bpm: number, tailS = 0, maxBeats = 4, preview?: number[]) {
   vi.useFakeTimers();
   let time = 0;
   const stop = vi.fn();
   const beat = vi.fn((_time: number, _accent: boolean) => [{ stop }]);
+  const rhythmNote = vi.fn((_time: number) => [{ stop }]);
   const engine = {
     ctx: {
       get currentTime() {
@@ -15,14 +16,15 @@ function setup(bpm: number, tailS = 0, maxBeats = 4) {
     },
     audibleNow: () => time - 0.18,
     beat,
+    rhythmNote,
   } as unknown as AudioEngine;
   const onEnd = vi.fn();
-  const metro = new Metronome(engine, { bpm, beatsPerBar: 4, maxBeats, tailS, onEnd });
+  const metro = new Metronome(engine, { bpm, beatsPerBar: 4, maxBeats, tailS, onEnd, preview });
   const advance = (to: number) => {
     time = to;
     vi.advanceTimersByTime(25);
   };
-  return { metro, advance, onEnd, stop, beat };
+  return { metro, advance, onEnd, stop, beat, rhythmNote };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -80,4 +82,18 @@ it('stays on the audio grid for 256 bars despite irregular scheduler wakeups', (
   const drift = beat.mock.calls.map(([time], i) => Math.abs(time - (first + i * (60 / bpm))));
   expect(Math.max(...drift)).toBeLessThan(0.000001);
   expect(beat.mock.calls.every(([, accent], i) => accent === (i % 4 === 0))).toBe(true);
+});
+
+it('schedules preview notes just ahead of playback and cancels them on stop', () => {
+  const { metro, advance, rhythmNote, stop } = setup(80, 0, 516, [3, 3.375, 3.75, 384]);
+  const first = metro.start(0.4);
+  expect(rhythmNote).not.toHaveBeenCalled();
+  for (let t = 0; t < first + 3; t += 0.025) advance(t);
+  expect(rhythmNote.mock.calls).toEqual([[first + 3]]);
+  advance(first + 3.3);
+  expect(rhythmNote.mock.calls[1]).toEqual([first + 3.375]);
+  metro.stop();
+  expect(stop).toHaveBeenCalledTimes(7);
+  advance(first + 384);
+  expect(rhythmNote).toHaveBeenCalledTimes(2);
 });

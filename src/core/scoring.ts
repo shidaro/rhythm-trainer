@@ -1,6 +1,6 @@
 // Scoring a played rhythm: one-to-one matching of taps to expected onsets.
 
-import { EPSILON_MS, grade } from './timing';
+import { EPSILON_MS, grade, nearestIndex } from './timing';
 import type { Grade } from './timing';
 
 export interface NoteResult {
@@ -56,17 +56,20 @@ export function scoreRhythm(
   offsetMs: number,
 ): ScoreResult {
   const corrected = taps.map((t) => t - offsetMs / 1000);
-  const windowMs = matchWindowMs(expected.map((e) => e.time));
+  const times = expected.map((e) => e.time);
+  const windowMs = matchWindowMs(times);
 
   // All candidate pairs within the window, closest first; assign greedily one-to-one.
   const pairs: { e: number; t: number; dev: number }[] = [];
-  expected.forEach((ex, e) => {
-    corrected.forEach((tap, t) => {
-      const dev = (tap - ex.time) * 1000;
+  corrected.forEach((tap, t) => {
+    // Windows touch only at the midpoint. Check both neighbours for exact ties.
+    const nearest = nearestIndex(tap, times);
+    for (let e = Math.max(0, nearest - 1); e <= Math.min(times.length - 1, nearest + 1); e++) {
+      const dev = (tap - times[e]) * 1000;
       if (Math.abs(dev) <= windowMs + EPSILON_MS) pairs.push({ e, t, dev });
-    });
+    }
   });
-  pairs.sort((a, b) => Math.abs(a.dev) - Math.abs(b.dev));
+  pairs.sort((a, b) => Math.abs(a.dev) - Math.abs(b.dev) || a.e - b.e || a.t - b.t);
 
   const devByNote = new Map<number, number>();
   const matchByTap = new Map<number, { note: number; dev: number }>();

@@ -409,7 +409,37 @@ button.row {
   flex: 1;
 }
 
-.best-tempo {
+.reading-sections {
+  display: flex;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--pad);
+}
+
+.reading-sections button {
+  flex: 1;
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  padding: 8px 4px;
+  min-height: 44px;
+  font-size: 0.94rem;
+  border-radius: 10px;
+}
+
+.reading-sections button[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+
+.row-best {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.exercise-meta {
+  font-size: 0.78rem;
   display: block;
   margin-top: 3px;
   color: var(--muted);
@@ -881,8 +911,13 @@ button.icon {
     gap: 2px;
   }
 
-  .row-stars {
-    white-space: nowrap;
+  button.row {
+    gap: 8px;
+    padding: 12px 9px;
+  }
+
+  .exercise-meta {
+    font-size: 0.73rem;
   }
 
   .badge {
@@ -959,5 +994,89 @@ button.icon {
   .exercise,
   .exercise.is-result {
     --rows: 2;
+  }
+}
+
+.exercise-title {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.timing-breakdown {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.timing-breakdown table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+
+.timing-breakdown caption {
+  font-weight: 600;
+  text-align: left;
+  margin-bottom: 5px;
+  font-size: 1rem;
+}
+
+.timing-breakdown th,
+.timing-breakdown td {
+  padding: 4px 0;
+  font-weight: 500;
+}
+
+.timing-breakdown th:first-child {
+  text-align: left;
+}
+
+.timing-breakdown thead,
+.timing-breakdown .muted {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.timing-breakdown .muted {
+  margin-top: 6px;
+  text-align: left;
+  line-height: 1.4;
+}
+
+.exercise.is-result:has(.timing-breakdown) {
+  --rows: 2;
+}
+
+@media (max-height: 720px) {
+  .exercise.is-result:has(.timing-breakdown) {
+    --rows: 1;
+  }
+}
+
+@media (max-height: 640px) {
+  .exercise.is-result {
+    gap: 5px;
+  }
+
+  .exercise.is-result .result {
+    padding: 6px 10px;
+  }
+
+  .exercise.is-result .tendency {
+    font-size: 0.85rem;
+    margin-top: 4px;
+  }
+
+  .timing-breakdown {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+
+  .timing-breakdown th,
+  .timing-breakdown td {
+    padding: 2px 0;
   }
 }

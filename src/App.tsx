@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AudioEngine } from './audio/engine';
 import type { SoundSettings } from './audio/engine';
-import { READING, getExercise } from './content/reading';
+import { READING_SECTIONS, getExercise } from './content/reading';
 import { loadSounds, saveSounds } from './lib/settings';
 import { load, remove, save } from './lib/storage';
 import { ExerciseScreen } from './screens/ExerciseScreen';
@@ -22,6 +22,10 @@ export default function App() {
   const [route, setRoute] = useState<Route>({ name: 'home' });
   const [offsetMs, setOffsetMs] = useState<number | null>(() => load<number | null>(OFFSET_KEY, null));
 
+  const [section, setSection] = useState(() => {
+    const saved = load('rt.readingSection', 0);
+    return READING_SECTIONS[saved] ? saved : 0;
+  });
   const [sounds, setSounds] = useState<SoundSettings>(loadSounds);
 
   useEffect(() => {
@@ -82,8 +86,8 @@ export default function App() {
   if (route.name === 'exercise') {
     const exercise = getExercise(route.id);
     if (exercise) {
-      const i = READING.indexOf(exercise);
-      const next = READING[i + 1];
+      const { exercises } = READING_SECTIONS[section];
+      const next = exercises[exercises.indexOf(exercise) + 1];
       return (
         <ExerciseScreen
           key={exercise.id}
@@ -100,6 +104,11 @@ export default function App() {
 
   return (
     <Home
+      section={section}
+      onSectionChange={(index) => {
+        setSection(index);
+        save('rt.readingSection', index);
+      }}
       offsetMs={offsetMs}
       onOpenExercise={(id) => setRoute({ name: 'exercise', id })}
       onOpenLab={() => setRoute({ name: 'lab' })}
