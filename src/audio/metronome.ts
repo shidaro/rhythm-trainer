@@ -8,11 +8,11 @@ export interface MetronomeOptions {
   beatsPerBar: number;
   /** Stop after this many beats (undefined = endless). */
   maxBeats?: number;
-  /** Return false to keep a beat silent (it is still scheduled and reported). */
+  /** Return false to keep a beat silent without changing the duration. */
   audible?: (index: number) => boolean;
-  /** Called for each beat as it is scheduled (ahead of time). */
-  onSchedule?: (index: number, time: number) => void;
-  /** Called shortly after the last beat has sounded. */
+  /** Extra time to receive latency-corrected taps after the last beat interval. */
+  tailS?: number;
+  /** Called when the full duration has been heard. */
   onEnd?: () => void;
 }
 
@@ -21,7 +21,7 @@ const SCHEDULE_AHEAD_S = 0.12;
 
 export class Metronome {
   private timer: ReturnType<typeof setInterval> | null = null;
-  private endTimer: ReturnType<typeof setTimeout> | null = null;
+  private scheduled = new Set<AudioScheduledSourceNode>();
   private nextTime = 0;
   private index = 0;
   private readonly engine: AudioEngine;
@@ -36,43 +36,41 @@ export class Metronome {
     return this.timer !== null;
   }
 
-  start(delayS = 0.3): void {
+  /** Returns the audio-clock time of the first beat, including the start delay. */
+  start(delayS = 0.3): number {
     this.stop();
-    this.nextTime = this.engine.ctx.currentTime + delayS;
+    const first = this.engine.ctx.currentTime + delayS;
+    this.nextTime = first;
     this.index = 0;
     this.timer = setInterval(() => this.tick(), LOOKAHEAD_MS);
     this.tick();
+    return first;
   }
 
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
-    if (this.endTimer !== null) clearTimeout(this.endTimer);
     this.timer = null;
-    this.endTimer = null;
+    for (const node of this.scheduled) node.stop();
+    this.scheduled.clear();
   }
 
   private tick(): void {
     const { ctx } = this.engine;
-    const { bpm, beatsPerBar, maxBeats, onSchedule, onEnd } = this.opts;
+    const { bpm, beatsPerBar, maxBeats = Infinity, onEnd, tailS = 0 } = this.opts;
     const period = 60 / bpm;
-    while (this.nextTime < ctx.currentTime + SCHEDULE_AHEAD_S) {
-      if (maxBeats !== undefined && this.index >= maxBeats) {
-        const lastBeat = this.nextTime - period;
-        if (this.timer !== null) clearInterval(this.timer);
-        this.timer = null;
-        const waitMs = Math.max(0, (lastBeat + 0.5 - ctx.currentTime) * 1000);
-        this.endTimer = setTimeout(() => {
-          this.endTimer = null;
-          onEnd?.();
-        }, waitMs);
-        return;
-      }
+    while (this.index < maxBeats && this.nextTime < ctx.currentTime + SCHEDULE_AHEAD_S) {
       if (this.opts.audible?.(this.index) ?? true) {
-        this.engine.beat(this.nextTime, this.index % beatsPerBar === 0);
+        for (const node of this.engine.beat(this.nextTime, this.index % beatsPerBar === 0)) {
+          this.scheduled.add(node);
+          node.onended = () => this.scheduled.delete(node);
+        }
       }
-      onSchedule?.(this.index, this.nextTime);
       this.nextTime += period;
       this.index++;
+    }
+    if (this.index === maxBeats && this.engine.audibleNow() >= this.nextTime + tailS) {
+      this.stop();
+      onEnd?.();
     }
   }
 }

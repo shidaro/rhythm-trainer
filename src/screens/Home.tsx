@@ -22,7 +22,7 @@ export function Home({ offsetMs, onOpenExercise, onOpenLab, onOpenSettings }: Pr
       {offsetMs === null && (
         <button className="card banner" onClick={onOpenLab}>
           <strong>Сначала калибровка</strong>
-          <span>30 секунд: тапай в такт метроному, и приложение учтёт задержку твоего устройства.</span>
+          <span>Послушай 4 щелчка, затем тапни 16 раз в такт метроному.</span>
         </button>
       )}
 
@@ -35,7 +35,10 @@ export function Home({ offsetMs, onOpenExercise, onOpenLab, onOpenSettings }: Pr
               <li key={ex.id}>
                 <button className="row" onClick={() => onOpenExercise(ex.id)}>
                   <span className="num">{i + 1}</span>
-                  <span className="title">{ex.title}</span>
+                  <span className="title">
+                    {ex.title}
+                    {best?.bpm && <small className="best-tempo">{best.score}% · {best.bpm} BPM</small>}
+                  </span>
                   <span className="row-stars" aria-label={best ? `${best.stars} из 3` : 'не пройдено'}>
                     {[1, 2, 3].map((s) => (
                       <span key={s} className={best && s <= best.stars ? 'on' : ''}>

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/engine';
 import { Metronome } from '../audio/metronome';
+import { useAudioInterruption } from '../audio/useAudioInterruption';
 import { DeviationChart } from '../components/DeviationChart';
 import { TapPad } from '../components/TapPad';
 import type { Flash } from '../components/TapPad';
-import { assignTapsToBeats, computeCalibration, grade, summarize, tapDeviation } from '../core/timing';
+import { assignTapsToBeats, computeCalibration, grade, summarize, practiceDeviationMs } from '../core/timing';
 import type { CalibrationResult, Grade } from '../core/timing';
 import { fmtMs } from '../lib/format';
 import { load, save } from '../lib/storage';
@@ -14,11 +15,11 @@ type Mode = 'idle' | 'calibrating' | 'practice';
 
 const COUNT_IN = 4;
 const CALIBRATION_BEATS = 16;
+const MIN_SAMPLES = CALIBRATION_BEATS / 2;
 const BEATS_PER_BAR = 4;
 const BPM_KEY = 'rt.labBpm';
 
 const GRADE_LABEL: Record<Grade, string> = { perfect: 'Точно', good: 'Хорошо', miss: 'Мимо' };
-
 
 interface Props {
   engine: AudioEngine;
@@ -30,7 +31,7 @@ interface Props {
 /** Latency calibration and free tap-timing check. */
 export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
   const metronomeRef = useRef<Metronome | null>(null);
-  const beatsRef = useRef<number[]>([]);
+  const firstBeatRef = useRef(0);
   const tapsRef = useRef<number[]>([]);
 
   const [mode, setMode] = useState<Mode>('idle');
@@ -48,15 +49,14 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
     let raf = 0;
     const loop = () => {
       const now = engine.audibleNow();
-      const beats = beatsRef.current;
-      let i = beats.length - 1;
-      while (i >= 0 && beats[i] > now) i--;
-      setBeat(i);
+      const index = Math.floor((now - firstBeatRef.current) / (60 / bpm));
+      const lastBeat = mode === 'calibrating' ? COUNT_IN + CALIBRATION_BEATS - 1 : Infinity;
+      setBeat(Math.max(-1, Math.min(index, lastBeat)));
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [mode, engine]);
+  }, [mode, engine, bpm]);
 
   const stop = useCallback(() => {
     metronomeRef.current?.stop();
@@ -67,12 +67,13 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
   }, []);
 
   useEffect(() => stop, [stop]);
+  useAudioInterruption(engine.ctx, mode !== 'idle', stop);
 
   const finishCalibration = useCallback(() => {
-    const beats = beatsRef.current.slice(COUNT_IN);
     const period = 60 / bpm;
+    const beats = Array.from({ length: CALIBRATION_BEATS }, (_, i) => firstBeatRef.current + (COUNT_IN + i) * period);
     const devs = assignTapsToBeats(tapsRef.current, beats, Math.min(250, (period * 1000) / 2));
-    const result = computeCalibration(devs, Math.ceil(CALIBRATION_BEATS / 2));
+    const result = computeCalibration(devs, MIN_SAMPLES);
     stop();
     if (result) {
       setCalibration(result);
@@ -80,15 +81,16 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
       onOffsetChange(result.offsetMs);
     } else {
       setCalibration(null);
-      setCalibrationError(
-        `Засчитано ${devs.length} из ${CALIBRATION_BEATS} тапов, нужно хотя бы ${Math.ceil(CALIBRATION_BEATS / 2)}. Попробуй ещё раз.`,
-      );
+      const reason =
+        devs.length < MIN_SAMPLES
+          ? `Засчитано ${devs.length} из ${CALIBRATION_BEATS} ударов. Нужно хотя бы ${MIN_SAMPLES}.`
+          : 'Слишком большой разброс ударов. Попробуй ещё раз в удобном темпе.';
+      setCalibrationError(offsetMs === null ? reason : `${reason} Прежняя калибровка сохранена.`);
     }
-  }, [bpm, stop, onOffsetChange]);
+  }, [bpm, stop, onOffsetChange, offsetMs]);
 
   const start = (next: Exclude<Mode, 'idle'>) => {
     metronomeRef.current?.stop();
-    beatsRef.current = [];
     tapsRef.current = [];
     setDeviations([]);
     setFlash(null);
@@ -98,11 +100,15 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
       bpm,
       beatsPerBar: BEATS_PER_BAR,
       maxBeats: next === 'calibrating' ? COUNT_IN + CALIBRATION_BEATS : undefined,
-      onSchedule: (_i, time) => beatsRef.current.push(time),
       onEnd: next === 'calibrating' ? finishCalibration : undefined,
     });
     metronomeRef.current = metronome;
-    metronome.start(0.4);
+    if (engine.ctx.state !== 'running') {
+      void engine.unlock().catch(() => {
+        if (metronomeRef.current === metronome) stop();
+      });
+    }
+    firstBeatRef.current = metronome.start(0.4);
     setMode(next);
     void keepAwake();
   };
@@ -116,10 +122,10 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
       setFlash({ grade: 'neutral', key: timeStamp });
       return;
     }
-    const d = tapDeviation(t, beatsRef.current, offsetMs ?? 0);
-    if (!d) return;
-    setDeviations((prev) => [...prev.slice(-199), d.deviationMs]);
-    setFlash({ grade: grade(d.deviationMs), key: timeStamp });
+    const deviationMs = practiceDeviationMs(t, firstBeatRef.current, 60 / bpm, offsetMs ?? 0);
+    if (deviationMs === null) return;
+    setDeviations((prev) => [...prev.slice(-199), deviationMs]);
+    setFlash({ grade: grade(deviationMs), key: timeStamp });
   };
 
   const diag = engine.diagnostics();
@@ -209,11 +215,11 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
           <p className="muted">
             {calibration.jitterMs <= 15
               ? 'Разброс маленький, тайминг стабильный.'
-              : 'Разброс большой: попробуй ещё раз, тапай спокойно и ровно.'}
+              : 'Можно уточнить задержку, повторив калибровку.'}
           </p>
         </section>
       )}
-      {mode === 'idle' && calibrationError && <p className="error">{calibrationError}</p>}
+      {mode === 'idle' && calibrationError && <p className="error" role="alert">{calibrationError}</p>}
 
       {(mode === 'practice' || deviations.length > 0) && (
         <section className="card">

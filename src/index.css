@@ -406,6 +406,13 @@ button.row {
   flex: 1;
 }
 
+.best-tempo {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .row-stars,
 .stars {
   color: var(--border);

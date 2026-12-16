@@ -127,10 +127,13 @@ export class AudioEngine {
    */
   perfToAudio(perfMs: number): number {
     const ctx = this.ctx;
+    // A suspended context can keep returning the timestamp from before an interruption.
+    if (ctx.state !== 'running') return ctx.currentTime;
     if (typeof ctx.getOutputTimestamp === 'function') {
       const ts = ctx.getOutputTimestamp();
       if (ts.contextTime !== undefined && ts.performanceTime) {
-        return ts.contextTime + (perfMs - ts.performanceTime) / 1000;
+        const audioTime = ts.contextTime + (perfMs - ts.performanceTime) / 1000;
+        if (audioTime <= ctx.currentTime) return audioTime;
       }
     }
     const latency = ctx.outputLatency || ctx.baseLatency || 0;

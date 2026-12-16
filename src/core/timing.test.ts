@@ -5,6 +5,7 @@ import {
   grade,
   median,
   nearestIndex,
+  practiceDeviationMs,
   summarize,
   tapDeviation,
 } from './timing';
@@ -68,4 +69,20 @@ describe('summarize', () => {
     expect(s.goodPct).toBe(25);
     expect(median([3, 1, 2])).toBe(2);
   });
+});
+
+it('rejects unstable calibration even with 16 samples', () => {
+  expect(computeCalibration(Array(8).fill([-70, 130]).flat())).toBeNull();
+});
+
+it('accepts stable negative offsets despite occasional outliers', () => {
+  const result = computeCalibration([-78, -70, -75, -74, -77, -76, -73, -79, 160]);
+  expect(result?.offsetMs).toBeCloseTo(-75.5);
+  expect(result?.samples).toBe(8);
+});
+
+it('scores early taps against the next click even before it is scheduled', () => {
+  expect(practiceDeviationMs(1.8, 1, 1, -180)).toBeCloseTo(-20);
+  expect(practiceDeviationMs(1.02, 1, 1, 20)).toBeCloseTo(0);
+  expect(practiceDeviationMs(0.55, 1, 0.3, 0)).toBeNull();
 });

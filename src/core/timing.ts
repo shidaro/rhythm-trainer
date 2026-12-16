@@ -6,10 +6,13 @@ export type Grade = 'perfect' | 'good' | 'miss';
 export const PERFECT_MS = 25;
 export const GOOD_MS = 60;
 
+// Allow for rounding when subtracting two audio timestamps in seconds.
+export const EPSILON_MS = 1e-7;
+
 export function grade(deviationMs: number): Grade {
   const d = Math.abs(deviationMs);
-  if (d <= PERFECT_MS) return 'perfect';
-  if (d <= GOOD_MS) return 'good';
+  if (d <= PERFECT_MS + EPSILON_MS) return 'perfect';
+  if (d <= GOOD_MS + EPSILON_MS) return 'good';
   return 'miss';
 }
 
@@ -25,6 +28,14 @@ export function nearestIndex(t: number, beats: readonly number[]): number {
   }
   if (lo > 0 && Math.abs(beats[lo - 1] - t) <= Math.abs(beats[lo] - t)) return lo - 1;
   return lo;
+}
+
+/** Use the full beat grid, including clicks outside the scheduler look-ahead. */
+export function practiceDeviationMs(time: number, first: number, period: number, offsetMs: number): number | null {
+  const elapsed = time - first - offsetMs / 1000;
+  const index = Math.round(elapsed / period);
+  if (index < 0) return null;
+  return (elapsed - index * period) * 1000;
 }
 
 export interface TapDeviation {
@@ -58,7 +69,7 @@ export function assignTapsToBeats(
     const i = nearestIndex(tap, beats);
     if (i < 0) continue;
     const dev = (tap - beats[i]) * 1000;
-    if (Math.abs(dev) > windowMs) continue;
+    if (Math.abs(dev) > windowMs + EPSILON_MS) continue;
     const prev = best.get(i);
     if (prev === undefined || Math.abs(dev) < Math.abs(prev)) best.set(i, dev);
   }
@@ -99,7 +110,10 @@ export function computeCalibration(
   const limit = Math.max(3 * mad, 30);
   const kept = deviationsMs.filter((d) => Math.abs(d - med) <= limit);
   if (kept.length < minSamples) return null;
-  return { offsetMs: median(kept), jitterMs: stdDev(kept), samples: kept.length };
+  // A wider spread than the perfect-hit threshold makes the correction unreliable.
+  const jitterMs = stdDev(kept);
+  if (!Number.isFinite(jitterMs) || jitterMs > PERFECT_MS) return null;
+  return { offsetMs: median(kept), jitterMs, samples: kept.length };
 }
 
 export interface Summary {

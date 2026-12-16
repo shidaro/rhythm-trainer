@@ -1,6 +1,6 @@
 // Scoring a played rhythm: one-to-one matching of taps to expected onsets.
 
-import { GOOD_MS, grade } from './timing';
+import { EPSILON_MS, grade } from './timing';
 import type { Grade } from './timing';
 
 export interface NoteResult {
@@ -42,7 +42,7 @@ export function matchWindowMs(onsets: readonly number[]): number {
   let minGap = Infinity;
   for (let i = 1; i < onsets.length; i++) minGap = Math.min(minGap, onsets[i] - onsets[i - 1]);
   const half = Number.isFinite(minGap) ? (minGap * 1000) / 2 : Infinity;
-  return Math.max(GOOD_MS + 20, Math.min(150, half));
+  return Math.min(150, half);
 }
 
 /**
@@ -63,7 +63,7 @@ export function scoreRhythm(
   expected.forEach((ex, e) => {
     corrected.forEach((tap, t) => {
       const dev = (tap - ex.time) * 1000;
-      if (Math.abs(dev) <= windowMs) pairs.push({ e, t, dev });
+      if (Math.abs(dev) <= windowMs + EPSILON_MS) pairs.push({ e, t, dev });
     });
   });
   pairs.sort((a, b) => Math.abs(a.dev) - Math.abs(b.dev));
@@ -102,26 +102,21 @@ export function scoreRhythm(
   return { notes, taps: tapResults, extraTaps, score, stars, meanMs };
 }
 
-/**
- * Real-time matching of one tap while playing: the closest not-yet-matched
- * onset within the window. Returns the position in `expected` and the
- * deviation in ms, or null for an extra tap.
- */
-export function matchTapLive(
-  expected: readonly { index: number; time: number }[],
-  matched: ReadonlySet<number>,
-  tapTime: number,
-  offsetMs: number,
-): { pos: number; deviationMs: number } | null {
-  const t = tapTime - offsetMs / 1000;
-  const windowMs = matchWindowMs(expected.map((e) => e.time));
-  let best: { pos: number; deviationMs: number } | null = null;
-  expected.forEach((ex, pos) => {
-    if (matched.has(pos)) return;
-    const dev = (t - ex.time) * 1000;
-    if (Math.abs(dev) <= windowMs && (!best || Math.abs(dev) < Math.abs(best.deviationMs))) {
-      best = { pos, deviationMs: dev };
-    }
-  });
-  return best;
+/** Start accepting taps at the first note's early edge, or the barline for a rest. */
+export function inputStart(onsets: readonly { time: number }[], start: number, windowS: number): number {
+  return onsets.some((o) => o.time === start) ? start - windowS : start;
+}
+
+/** Drop the replayed bar, including early hits and doubles, while keeping late hits of the previous bar. */
+export function rewindScore(
+  onsets: readonly { index: number; time: number }[],
+  score: ScoreResult,
+  start: number,
+): ScoreResult {
+  const windowS = matchWindowMs(onsets.map((o) => o.time)) / 1000;
+  const cut = inputStart(onsets, start, windowS);
+  const kept = score.taps.filter((t) =>
+    t.note === undefined ? t.time < cut - EPSILON_MS / 1000 : onsets[t.note].time < start,
+  );
+  return scoreRhythm(onsets, kept.map((t) => t.time), 0);
 }

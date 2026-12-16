@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AudioEngine } from '../audio/engine';
 import { Metronome } from '../audio/metronome';
+import { useAudioInterruption } from '../audio/useAudioInterruption';
 import { Notation } from '../components/Notation';
 import type { TapDot } from '../components/Notation';
 import { TapPad } from '../components/TapPad';
 import type { Flash } from '../components/TapPad';
 import type { Exercise } from '../content/reading';
 import { beatTicks, flatten, measureTicks, noteOnsets, secondsPerTick, totalTicks } from '../core/rhythm';
-import { matchTapLive, matchWindowMs, scoreRhythm } from '../core/scoring';
+import { inputStart, matchWindowMs, rewindScore, scoreRhythm } from '../core/scoring';
 import type { ScoreResult } from '../core/scoring';
-import { grade } from '../core/timing';
+import { EPSILON_MS } from '../core/timing';
 import { recordResult } from '../lib/progress';
 import { load, save } from '../lib/storage';
 import { keepAwake, releaseAwake } from '../lib/wakeLock';
@@ -17,8 +18,6 @@ import { keepAwake, releaseAwake } from '../lib/wakeLock';
 type Phase = 'ready' | 'play' | 'paused' | 'listen' | 'result';
 
 const METRONOME_KEY = 'rt.metronomeDuringPlay';
-/** Taps earlier than this before the first note belong to the count-in and are ignored. */
-const EARLY_IGNORE_S = 0.2;
 
 /**
  * A stretch of continuous playback. Everything else uses "rhythm time":
@@ -56,9 +55,9 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
   const [result, setResult] = useState<ScoreResult | null>(null);
   const [record, setRecord] = useState(false);
   const [flash, setFlash] = useState<Flash | null>(null);
-  const [liveTaps, setLiveTaps] = useState<TapDot[]>([]);
+  const [dots, setDots] = useState<TapDot[]>([]);
   const [liveMissed, setLiveMissed] = useState<ReadonlySet<number>>(new Set());
-  const [resultTaps, setResultTaps] = useState<TapDot[]>([]);
+  const [resultBpm, setResultBpm] = useState(bpm);
 
   const spt = secondsPerTick(rhythm, bpm);
   /** Expected notes in rhythm time (start = 0). */
@@ -68,10 +67,8 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
   const metronomeRef = useRef<Metronome | null>(null);
   const nodesRef = useRef<AudioScheduledSourceNode[]>([]);
   const segRef = useRef<Segment | null>(null);
-  /** Taps in rhythm time. */
-  const tapsRef = useRef<number[]>([]);
-  /** Positions in `onsets` already matched by a live tap. */
-  const liveMatchedRef = useRef<Set<number>>(new Set());
+  // The result is the same snapshot used for live feedback, including rapid double taps.
+  const attemptRef = useRef<ScoreResult | null>(null);
   const progressRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => save(METRONOME_KEY, metronomeOn), [metronomeOn]);
@@ -121,7 +118,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
       const now = engine.audibleNow();
       if (now < seg.audioStart) {
         const beat = Math.floor((now - (seg.audioStart - beatsPerBar * period)) / period);
-        setCountIn(beat >= 0 ? beat + 1 : null);
+        setCountIn(Math.max(0, beat + 1));
         setCurrent(undefined);
         setProgress(seg.startTick);
         return;
@@ -140,31 +137,38 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
         // A note is missed once its window has passed without a matching tap.
         const heard = now - offsetMs / 1000 - seg.audioStart + seg.startTick * spt;
         const missedNow: number[] = [];
-        onsets.forEach((o, pos) => {
-          if (!liveMatchedRef.current.has(pos) && o.time + windowS < heard) missedNow.push(o.index);
+        attemptRef.current?.notes.forEach((note) => {
+          if (note.deviationMs === null && note.expected + windowS < heard) missedNow.push(note.index);
         });
-        setLiveMissed((prev) => (prev.size === missedNow.length ? prev : new Set(missedNow)));
+        setLiveMissed((prev) =>
+          prev.size === missedNow.length && missedNow.every((index) => prev.has(index)) ? prev : new Set(missedNow),
+        );
       }
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [phase, engine, bpm, spt, flat, beatsPerBar, total, onsets, windowS, offsetMs, setProgress]);
 
-  const finish = useCallback(() => {
-    const taps = tapsRef.current.filter((t) => t >= -EARLY_IGNORE_S);
-    const r = scoreRhythm(onsets, taps, 0);
-    silence();
-    setResult(r);
-    setResultTaps(
-      r.taps.map((t) => ({
+  const updateAttempt = (score: ScoreResult) => {
+    attemptRef.current = score;
+    setDots(
+      score.taps.map((t) => ({
         tick: t.time / spt,
         grade: t.grade,
         noteTick: t.note === undefined ? undefined : flat[onsets[t.note].index].startTick,
       })),
     );
-    setRecord(recordResult(exercise.id, r.score, r.stars));
+  };
+
+  const finish = () => {
+    const score = attemptRef.current;
+    if (!score) return;
+    silence();
+    setResult(score);
+    setResultBpm(bpm);
+    setRecord(recordResult(exercise.id, score.score, score.stars, bpm));
     setPhase('result');
-  }, [onsets, spt, silence, exercise.id, flat]);
+  };
 
   /** Plays from `fromTick` (a measure start) to the end, after a one-bar count-in. */
   const runSegment = (kind: 'play' | 'listen', fromTick: number) => {
@@ -177,16 +181,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
       beatsPerBar,
       maxBeats: countInBeats + remainingBeats,
       audible: (i) => i < countInBeats || metronomeOn,
-      onSchedule: (i, time) => {
-        if (i !== 0) return;
-        const seg = { audioStart: time + countInBeats * period, startTick: fromTick };
-        segRef.current = seg;
-        if (kind === 'listen') {
-          nodesRef.current = onsets
-            .filter((o) => o.time >= fromTick * spt - 1e-9)
-            .flatMap((o) => engine.rhythmNote(seg.audioStart + o.time - fromTick * spt));
-        }
-      },
+      tailS: kind === 'play' ? Math.max(0, offsetMs / 1000) : 0,
       onEnd:
         kind === 'play'
           ? finish
@@ -196,16 +191,28 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
             },
     });
     metronomeRef.current = metronome;
-    metronome.start(0.4);
+    if (engine.ctx.state !== 'running') {
+      void engine.unlock().catch(() => {
+        if (metronomeRef.current === metronome) stop();
+      });
+    }
+    const first = metronome.start(0.4);
+    const audioStart = first + countInBeats * period;
+    segRef.current = { audioStart, startTick: fromTick };
+    if (kind === 'listen') {
+      nodesRef.current = onsets
+        .filter((o) => o.time >= fromTick * spt)
+        .flatMap((o) => engine.rhythmNote(audioStart + o.time - fromTick * spt));
+    }
+    setCountIn(0);
+    setProgress(fromTick);
     setPhase(kind);
     void keepAwake();
   };
 
   const begin = (kind: 'play' | 'listen') => {
     if (kind === 'play') {
-      tapsRef.current = [];
-      liveMatchedRef.current = new Set();
-      setLiveTaps([]);
+      updateAttempt(scoreRhythm(onsets, [], 0));
       setLiveMissed(new Set());
       setResult(null);
     }
@@ -222,14 +229,14 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
       if (now >= seg.audioStart) tick = (now - seg.audioStart) / spt + seg.startTick;
     }
     const from = Math.min(Math.floor(tick / perMeasure) * perMeasure, total - perMeasure);
-    const cut = from * spt - 0.05;
     silence();
-    tapsRef.current = tapsRef.current.filter((t) => t < cut);
-    onsets.forEach((o, pos) => {
-      if (o.time >= from * spt - 1e-9) liveMatchedRef.current.delete(pos);
-    });
-    setLiveTaps((prev) => prev.filter((t) => t.tick * spt < cut));
-    setLiveMissed((prev) => new Set([...prev].filter((i) => flat[i].startTick < from)));
+    if (attemptRef.current) {
+      const kept = rewindScore(onsets, attemptRef.current, from * spt);
+      updateAttempt(kept);
+      const missed = kept.notes.filter((n) => n.expected < from * spt && n.deviationMs === null);
+      setLiveMissed(new Set(missed.map((n) => n.index)));
+    }
+    setFlash(null);
     setPausedTick(from);
     setPhase('paused');
   };
@@ -242,26 +249,18 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
   const onTap = (timeStamp: number) => {
     engine.tapNow();
     const seg = segRef.current;
-    if (phase !== 'play' || !seg) return;
-    const t = engine.perfToAudio(timeStamp);
-    const v = t - offsetMs / 1000 - seg.audioStart + seg.startTick * spt;
-    // Taps during the count-in only make a sound.
-    if (v < seg.startTick * spt - EARLY_IGNORE_S) {
+    const attempt = attemptRef.current;
+    if (phase !== 'play' || !seg || !attempt) return;
+    const start = seg.startTick * spt;
+    const time = engine.perfToAudio(timeStamp) - offsetMs / 1000 - seg.audioStart + start;
+    if (time < inputStart(onsets, start, windowS) - EPSILON_MS / 1000 || time >= total * spt) {
       setFlash({ grade: 'neutral', key: timeStamp });
       return;
     }
-    tapsRef.current.push(v);
-    const m = matchTapLive(onsets, liveMatchedRef.current, v, 0);
-    if (!m) {
-      setLiveTaps((prev) => [...prev, { tick: v / spt, grade: 'extra' }]);
-      setFlash({ grade: 'miss', key: timeStamp });
-      return;
-    }
-    liveMatchedRef.current.add(m.pos);
-    const g = grade(m.deviationMs);
-    const noteTick = flat[onsets[m.pos].index].startTick;
-    setLiveTaps((prev) => [...prev, { tick: v / spt, grade: g, noteTick }]);
-    setFlash({ grade: g, key: timeStamp });
+    const score = scoreRhythm(onsets, [...attempt.taps.map((tap) => tap.time), time], 0);
+    updateAttempt(score);
+    const last = score.taps.at(-1)!;
+    setFlash({ grade: last.grade === 'extra' ? 'miss' : last.grade, key: timeStamp });
   };
 
   const resultMissed = useMemo(
@@ -270,7 +269,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
   );
 
   const showLive = phase === 'play' || phase === 'paused';
-  const shownTaps = showLive ? liveTaps : phase === 'result' ? resultTaps : undefined;
+  const shownTaps = showLive || phase === 'result' ? dots : undefined;
   const shownMissed = showLive ? liveMissed : phase === 'result' ? resultMissed : undefined;
 
   const counts = result
@@ -282,9 +281,15 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
     : null;
 
   const running = phase === 'play' || phase === 'listen';
+  useAudioInterruption(engine.ctx, running, () => {
+    if (!segRef.current) return;
+    if (phase === 'play') pause();
+    else stop();
+  });
   const locked = running || phase === 'paused';
   let status = exercise.hint;
-  if (running && countIn !== null) status = phase === 'play' ? `Отсчёт: ${countIn}` : `Слушай: ${countIn}`;
+  if (running && countIn === 0) status = 'Приготовься…';
+  else if (running && countIn !== null) status = phase === 'play' ? `Отсчёт: ${countIn}` : `Слушай: ${countIn}`;
   else if (phase === 'play') status = 'Играй!';
   else if (phase === 'listen') status = 'Слушай ритм';
   else if (phase === 'paused') status = `Пауза. Продолжишь с такта ${pausedTick / perMeasure + 1}`;
@@ -377,6 +382,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
               {result.score}%{record && <span className="record"> рекорд!</span>}
             </span>
           </div>
+          {bpm !== resultBpm && <p className="muted">Попытка при {resultBpm} BPM</p>}
           <div className="stats">
             <div>
               <span className="perfect">{counts.perfect}</span>точно

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { flatten, noteOnsets, parseRhythm, totalTicks } from './rhythm';
-import { matchTapLive, scoreRhythm } from './scoring';
+import { READING } from '../content/reading';
+import { flatten, measureTicks, noteOnsets, parseRhythm, secondsPerTick, totalTicks } from './rhythm';
+import { inputStart, matchWindowMs, rewindScore, scoreRhythm } from './scoring';
 
 describe('parseRhythm', () => {
   it('parses notes, rests and dots', () => {
@@ -66,12 +67,57 @@ describe('scoreRhythm', () => {
   });
 });
 
-describe('matchTapLive', () => {
-  const expected = noteOnsets(parseRhythm('4/4: q q q q'), 60, 0);
+describe('live scoring and pause', () => {
+  const notes = noteOnsets(parseRhythm('4/4: q q q q | q q q q'), 80, 0);
+  const perfect = notes.map((n) => n.time);
 
-  it('matches the closest free note and skips taken ones', () => {
-    expect(matchTapLive(expected, new Set(), 1.03, 0)).toEqual({ pos: 1, deviationMs: expect.closeTo(30) });
-    expect(matchTapLive(expected, new Set([1]), 1.03, 0)).toBeNull();
-    expect(matchTapLive(expected, new Set(), 2.06, 50)!.pos).toBe(2);
+  it('updates both dots when the second tap is closer', () => {
+    const score = scoreRhythm(notes, [0.65, 0.75], 0);
+    expect(score.taps.map((tap) => tap.grade)).toEqual(['extra', 'perfect']);
+    expect(score.notes[1].deviationMs).toBe(0);
+    expect(score.extraTaps).toBe(1);
   });
+
+  it('removes early and duplicate hits on a replayed downbeat', () => {
+    const score = scoreRhythm(notes, [...perfect.slice(0, 4), 2.91, 2.97, 3.2], 0);
+    const kept = rewindScore(notes, score, 3);
+    const replay = scoreRhythm(notes, [...kept.taps.map((tap) => tap.time), ...perfect.slice(4)], 0);
+    expect(replay.score).toBe(100);
+    expect(replay.extraTaps).toBe(0);
+    expect(rewindScore(notes, replay, 0).taps).toEqual([]);
+  });
+
+  it('keeps a late eighth from the preceding bar at high tempo', () => {
+    const fast = noteOnsets(parseRhythm('4/4: h. 8 8 | q q q q'), 200, 0);
+    const score = scoreRhythm(fast, [1.11, 1.15], 0);
+    const kept = rewindScore(fast, score, 1.2);
+    expect(kept.taps).toEqual([{ time: 1.11, grade: 'good', note: 2 }]);
+    expect(matchWindowMs(fast.map((n) => n.time))).toBeCloseTo(75);
+  });
+
+  it('ignores the count-in up to the early edge, with no grace before a rest', () => {
+    expect(inputStart(notes, 3, 0.15)).toBeCloseTo(2.85);
+    expect(inputStart(notes.slice(1), 0, 0.15)).toBe(0);
+  });
+});
+
+it('keeps inclusive grading boundaries despite floating point drift', () => {
+  const notes = [{ time: 3, index: 0 }, { time: 4, index: 1 }];
+  const r = scoreRhythm(notes, [3.025, 3.94], 0);
+  expect(r.taps.map((t) => t.grade)).toEqual(['perfect', 'good']);
+});
+
+it.each([40, 80, 200])('preserves correct taps across every exercise and bar at %i BPM', (bpm) => {
+  for (const { rhythm } of READING) {
+    const notes = noteOnsets(rhythm, bpm, 0);
+    const taps = notes.map((n) => n.time + 0.02);
+    const score = scoreRhythm(notes, taps.map((t) => t + 0.09), 90);
+    expect(score.score).toBe(100);
+    rhythm.measures.forEach((_, i) => {
+      const start = i * measureTicks(rhythm.time) * secondsPerTick(rhythm, bpm);
+      const kept = rewindScore(notes, score, start);
+      const replay = [...kept.taps.map((tap) => tap.time), ...taps.filter((t) => t >= start)];
+      expect(scoreRhythm(notes, replay, 0).score).toBe(100);
+    });
+  }
 });
