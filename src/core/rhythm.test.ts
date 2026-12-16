@@ -121,3 +121,18 @@ it.each([40, 80, 200])('preserves correct taps across every exercise and bar at 
     });
   }
 });
+
+it('scores a long sequence with rests and a pause near the end', () => {
+  const rhythm = parseRhythm('4/4: ' + Array(128).fill('q 8 8 qr q').join(' | '));
+  const bpm = 137;
+  const notes = noteOnsets(rhythm, bpm, 0);
+  const times = notes.map((n) => n.time);
+  const start = 119 * measureTicks(rhythm.time) * secondsPerTick(rhythm, bpm);
+  const interrupted = scoreRhythm(notes, [...times.filter((t) => t < start), start - 0.09], 0);
+  const kept = rewindScore(notes, interrupted, start);
+  const replay = [...kept.taps.map((t) => t.time), ...times.filter((t) => t >= start)];
+  const result = scoreRhythm(notes, replay, 0);
+  expect(result.notes).toHaveLength(512);
+  expect(result.extraTaps).toBe(0);
+  expect(result.score).toBe(100);
+});

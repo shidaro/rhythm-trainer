@@ -2,11 +2,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AudioEngine } from './engine';
 import { Metronome } from './metronome';
 
-function setup(bpm: number, tailS = 0) {
+function setup(bpm: number, tailS = 0, maxBeats = 4) {
   vi.useFakeTimers();
   let time = 0;
   const stop = vi.fn();
-  const beat = vi.fn(() => [{ stop }]);
+  const beat = vi.fn((_time: number, _accent: boolean) => [{ stop }]);
   const engine = {
     ctx: {
       get currentTime() {
@@ -17,7 +17,7 @@ function setup(bpm: number, tailS = 0) {
     beat,
   } as unknown as AudioEngine;
   const onEnd = vi.fn();
-  const metro = new Metronome(engine, { bpm, beatsPerBar: 4, maxBeats: 4, tailS, onEnd });
+  const metro = new Metronome(engine, { bpm, beatsPerBar: 4, maxBeats, tailS, onEnd });
   const advance = (to: number) => {
     time = to;
     vi.advanceTimersByTime(25);
@@ -58,4 +58,26 @@ it('waits for the calibrated input delay before finalizing a fast exercise', () 
   expect(onEnd).not.toHaveBeenCalled();
   advance(end + 0.21);
   expect(onEnd).toHaveBeenCalledOnce();
+});
+
+it('stays on the audio grid for 256 bars despite irregular scheduler wakeups', () => {
+  const count = 256 * 4;
+  const bpm = 137;
+  const { metro, advance, beat, onEnd } = setup(bpm, 0, count);
+  const first = metro.start(0.4);
+  const end = first + count * (60 / bpm) + 0.18;
+  // Simulate uneven JS wakeups, all within the 120 ms look-ahead budget.
+  let now = 0;
+  let step = 0;
+  while (now < end) {
+    advance(now);
+    now += [0.025, 0.065, 0.03, 0.095][step++ % 4];
+  }
+  expect(beat).toHaveBeenCalledTimes(count);
+  expect(onEnd).not.toHaveBeenCalled();
+  advance(now);
+  expect(onEnd).toHaveBeenCalledOnce();
+  const drift = beat.mock.calls.map(([time], i) => Math.abs(time - (first + i * (60 / bpm))));
+  expect(Math.max(...drift)).toBeLessThan(0.000001);
+  expect(beat.mock.calls.every(([, accent], i) => accent === (i % 4 === 0))).toBe(true);
 });

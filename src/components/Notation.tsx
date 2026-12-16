@@ -18,6 +18,8 @@ interface Props {
   rhythm: Rhythm;
   /** Index (in the flattened rhythm) of the event being played now. */
   current?: number;
+  /** Keep the restart bar visible while paused or counting in. */
+  focusMeasure?: number;
   /** Taps to draw where they happened. */
   taps?: readonly TapDot[];
   /** Flattened indices of notes that were not played: shown as hollow circles. */
@@ -32,7 +34,6 @@ const ROW_H = 84;
 const STAVE_TOP_TRIM = 18;
 /** Room on the left for the measure number. */
 const NUM_W = 26;
-const VISIBLE_ROWS = 3;
 
 let fontsReady: Promise<unknown> | null = null;
 function loadFonts() {
@@ -146,7 +147,7 @@ function drawRhythm(
 }
 
 /** Renders a rhythm one measure per row on a single-line staff, scrolling to follow the playhead. */
-export function Notation({ rhythm, current, taps, missed }: Props) {
+export function Notation({ rhythm, current, focusMeasure, taps, missed }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const geomsRef = useRef<MeasureGeometry[]>([]);
@@ -200,17 +201,24 @@ export function Notation({ rhythm, current, taps, missed }: Props) {
     });
   }, [current, currentMeasure, rendered]);
 
-  // Keep the playing measure in the middle row of the window.
+  // Keep the next bar visible when space allows. Reposition on rotation as well.
+  const followMeasure = currentMeasure ?? focusMeasure;
   useEffect(() => {
     const vp = viewportRef.current;
-    if (!vp || currentMeasure === undefined || !rowPx) return;
-    vp.scrollTo({ top: Math.max(0, (currentMeasure - 1) * rowPx), behavior: 'smooth' });
-  }, [currentMeasure, rowPx]);
+    if (!vp || !rowPx || followMeasure === undefined) return;
+    const follow = () => {
+      const visible = Math.round(vp.clientHeight / rowPx);
+      const top = Math.max(0, followMeasure - (visible >= 3 ? 1 : 0)) * rowPx;
+      vp.scrollTo({ top, behavior: 'instant' });
+    };
+    const observer = new ResizeObserver(follow);
+    observer.observe(vp);
+    return () => observer.disconnect();
+  }, [followMeasure, rowPx]);
 
-  // Back to the top when a new attempt starts (no taps yet, nothing playing).
   useEffect(() => {
-    if (!taps?.length && current === undefined) viewportRef.current?.scrollTo({ top: 0 });
-  }, [taps, current]);
+    if (!taps?.length && followMeasure === undefined) viewportRef.current?.scrollTo({ top: 0 });
+  }, [taps, followMeasure]);
 
   // Missed notes and tap dots.
   useEffect(() => {
@@ -231,9 +239,9 @@ export function Notation({ rhythm, current, taps, missed }: Props) {
     );
   }, [taps, missed, rendered]);
 
-  const visible = Math.min(VISIBLE_ROWS, rhythm.measures.length);
+  const height = rowPx ? `calc(${rowPx}px * min(var(--rows, 3), ${rhythm.measures.length}))` : undefined;
   return (
-    <div className="notation-viewport" ref={viewportRef} style={rowPx ? { height: visible * rowPx } : undefined}>
+    <div className="notation-viewport" ref={viewportRef} style={{ height }}>
       <div className="notation" ref={hostRef} aria-label="Ноты" />
     </div>
   );

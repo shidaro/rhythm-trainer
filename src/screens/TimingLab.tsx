@@ -3,6 +3,7 @@ import type { AudioEngine } from '../audio/engine';
 import { Metronome } from '../audio/metronome';
 import { useAudioInterruption } from '../audio/useAudioInterruption';
 import { DeviationChart } from '../components/DeviationChart';
+import { CountIn } from '../components/CountIn';
 import { TapPad } from '../components/TapPad';
 import type { Flash } from '../components/TapPad';
 import { assignTapsToBeats, computeCalibration, grade, summarize, practiceDeviationMs } from '../core/timing';
@@ -137,7 +138,7 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
   let status: string;
   if (mode === 'calibrating') {
     status = inCountIn
-      ? `Слушай… ${beat >= 0 ? COUNT_IN - beat : ''}`
+      ? 'Вступай после отсчёта'
       : `Тапай в такт: ${calibrationStep} / ${CALIBRATION_BEATS}`;
   } else if (mode === 'practice') {
     status = last === undefined ? 'Тапай в такт щелчкам' : `${fmtMs(last)} мс · ${GRADE_LABEL[grade(last)]}`;
@@ -146,7 +147,7 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
   }
 
   return (
-    <main className="app">
+    <main className={`app lab ${mode}`}>
       <header className="top">
         <button className="back" onClick={onBack} aria-label="Назад">
           ←
@@ -241,7 +242,12 @@ export function TimingLab({ engine, offsetMs, onOffsetChange, onBack }: Props) {
         </section>
       )}
 
-      <TapPad enabled label={mode === 'idle' ? 'Выбери режим' : 'ТАП'} flash={flash} onTap={onTap} />
+      <TapPad
+        enabled
+        label={inCountIn ? <CountIn beats={COUNT_IN} current={beat + 1} /> : mode === 'idle' ? 'Выбери режим' : 'ТАП'}
+        flash={flash}
+        onTap={onTap}
+      />
 
       <details className="diag">
         <summary>Диагностика</summary>

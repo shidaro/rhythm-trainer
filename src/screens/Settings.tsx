@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { offlineReady } from '../lib/offline';
 import type { AudioEngine, MetronomeSound, SoundSettings, TapSound } from '../audio/engine';
 
 interface Props {
@@ -24,6 +26,11 @@ const TAP_OPTIONS: { value: TapSound; label: string }[] = [
 ];
 
 export function Settings({ engine, sounds, onChange, onBack, onOpenLab }: Props) {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    void offlineReady?.then(setAvailable);
+  }, []);
+
   const previewMetronome = (sound: MetronomeSound) => {
     const t = engine.ctx.currentTime + 0.05;
     for (let i = 0; i < 4; i++) engine.beat(t + i * 0.4, i === 0, sound);
@@ -110,6 +117,15 @@ export function Settings({ engine, sounds, onChange, onBack, onOpenLab }: Props)
         <span className="title">Калибровка и проверка тайминга</span>
         <span className="muted">→</span>
       </button>
+      {offlineReady && (
+        <p className="offline-status muted" role="status">
+          {available === null
+            ? 'Сохраняем упражнения для занятий без интернета…'
+            : available
+              ? 'Все упражнения доступны без интернета'
+              : 'Офлайн-режим недоступен. Попробуй открыть приложение с интернетом ещё раз.'}
+        </p>
+      )}
     </main>
   );
 }

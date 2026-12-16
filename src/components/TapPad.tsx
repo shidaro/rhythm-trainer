@@ -1,4 +1,4 @@
-import type { KeyboardEvent, PointerEvent } from 'react';
+import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import type { Grade } from '../core/timing';
 
 export interface Flash {
@@ -8,7 +8,7 @@ export interface Flash {
 
 interface Props {
   enabled: boolean;
-  label: string;
+  label: ReactNode;
   flash: Flash | null;
   /** Receives the DOM event timestamp (performance.now clock). */
   onTap: (timeStamp: number) => void;
@@ -32,6 +32,7 @@ export function TapPad({ enabled, label, flash, onTap }: Props) {
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
       aria-label="Тап"
+      aria-disabled={!enabled}
     >
       {flash && <span key={flash.key} className={`flash ${flash.grade}`} />}
       <span className="pad-label">{label}</span>

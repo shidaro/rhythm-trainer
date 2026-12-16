@@ -4,6 +4,7 @@ import { Metronome } from '../audio/metronome';
 import { useAudioInterruption } from '../audio/useAudioInterruption';
 import { Notation } from '../components/Notation';
 import type { TapDot } from '../components/Notation';
+import { CountIn } from '../components/CountIn';
 import { TapPad } from '../components/TapPad';
 import type { Flash } from '../components/TapPad';
 import type { Exercise } from '../content/reading';
@@ -212,6 +213,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
 
   const begin = (kind: 'play' | 'listen') => {
     if (kind === 'play') {
+      setPausedTick(0);
       updateAttempt(scoreRhythm(onsets, [], 0));
       setLiveMissed(new Set());
       setResult(null);
@@ -289,22 +291,16 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
   const locked = running || phase === 'paused';
   let status = exercise.hint;
   if (running && countIn === 0) status = 'Приготовься…';
-  else if (running && countIn !== null) status = phase === 'play' ? `Отсчёт: ${countIn}` : `Слушай: ${countIn}`;
+  else if (running && countIn !== null) status = phase === 'play' ? 'Вступай после отсчёта' : 'Сейчас прозвучит ритм';
   else if (phase === 'play') status = 'Играй!';
   else if (phase === 'listen') status = 'Слушай ритм';
   else if (phase === 'paused') status = `Пауза. Продолжишь с такта ${pausedTick / perMeasure + 1}`;
 
-  const mainAction = () => {
-    if (phase === 'play') pause();
-    else if (phase === 'listen') stop();
-    else if (phase === 'paused') runSegment('play', pausedTick);
-    else begin('play');
-  };
-  const mainLabel =
-    phase === 'play' ? 'Пауза' : phase === 'listen' ? 'Стоп' : phase === 'paused' ? 'Продолжить' : 'Играть';
+  const padLabel = phase === 'play' ? '' : phase === 'listen' ? 'Слушай' : 'Тапай здесь';
+  const restarting = phase === 'paused' || (phase === 'play' && countIn !== null);
 
   return (
-    <main className="app exercise">
+    <main className={`app exercise is-${phase}`}>
       <header className="top">
         <button className="back" onClick={onBack} aria-label="Назад">
           ←
@@ -317,56 +313,40 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
 
       <section className="card notation-card">
         <div className="notation-meta">
-          <span>
-            размер {rhythm.time.beats}/{rhythm.time.unit}
-          </span>
-          <button className={`play-toggle ${phase}`} onClick={mainAction} aria-label={mainLabel}>
-            {phase === 'play' ? (
-              <svg viewBox="0 0 24 24" aria-hidden>
-                <rect x="6" y="4" width="4" height="16" rx="1" />
-                <rect x="14" y="4" width="4" height="16" rx="1" />
-              </svg>
-            ) : phase === 'listen' ? (
-              <svg viewBox="0 0 24 24" aria-hidden>
-                <rect x="6" y="6" width="12" height="12" rx="1.5" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" aria-hidden>
-                <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" />
-              </svg>
-            )}
-          </button>
-          <span>{bpm} BPM</span>
+          <span className="meter">{rhythm.time.beats}/{rhythm.time.unit}</span>
+          <div className="tempo">
+            <button onClick={() => setBpm((b) => Math.max(40, b - 5))} disabled={locked} aria-label="Медленнее">
+              −
+            </button>
+            <span>
+              <strong>{bpm}</strong> BPM
+            </span>
+            <button onClick={() => setBpm((b) => Math.min(200, b + 5))} disabled={locked} aria-label="Быстрее">
+              +
+            </button>
+          </div>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={metronomeOn}
+              disabled={running}
+              onChange={(e) => setMetronomeOn(e.target.checked)}
+            />
+            <span className="track" aria-hidden />
+            метроном
+          </label>
         </div>
         <div className="progress-track">
           <div className="progress-fill" ref={progressRef} />
         </div>
-        <Notation rhythm={rhythm} current={current} taps={shownTaps} missed={shownMissed} />
+        <Notation
+          rhythm={rhythm}
+          current={current}
+          focusMeasure={restarting ? pausedTick / perMeasure : undefined}
+          taps={shownTaps}
+          missed={shownMissed}
+        />
       </section>
-
-      <div className="toolbar">
-        <div className="tempo">
-          <button onClick={() => setBpm((b) => Math.max(40, b - 5))} disabled={locked} aria-label="Медленнее">
-            −
-          </button>
-          <span>
-            <strong>{bpm}</strong>
-          </span>
-          <button onClick={() => setBpm((b) => Math.min(200, b + 5))} disabled={locked} aria-label="Быстрее">
-            +
-          </button>
-        </div>
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={metronomeOn}
-            disabled={running}
-            onChange={(e) => setMetronomeOn(e.target.checked)}
-          />
-          <span className="track" aria-hidden />
-          метроном
-        </label>
-      </div>
 
       {phase === 'result' && result && counts ? (
         <section className="card result compact">
@@ -404,18 +384,18 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
           )}
         </section>
       ) : (
-        <p className={`status small ${countIn !== null ? 'count' : ''}`}>{status}</p>
+        <p className={`status small ${running ? 'cue' : ''}`} role="status">{status}</p>
       )}
 
       <div className="buttons">
         {running ? (
-          <button className={phase === 'play' ? '' : 'danger'} onClick={mainAction}>
-            {mainLabel}
+          <button className={phase === 'play' ? '' : 'danger'} onClick={phase === 'play' ? pause : stop}>
+            {phase === 'play' ? 'Пауза' : 'Стоп'}
           </button>
         ) : phase === 'paused' ? (
           <>
             <button onClick={() => begin('play')}>Заново</button>
-            <button className="primary" onClick={mainAction}>
+            <button className="primary" onClick={() => runSegment('play', pausedTick)}>
               Продолжить
             </button>
           </>
@@ -430,12 +410,14 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
         )}
       </div>
 
-      <TapPad
-        enabled={phase !== 'listen'}
-        label={phase === 'play' ? '' : phase === 'listen' ? 'Слушай' : 'Тапай здесь'}
-        flash={flash}
-        onTap={onTap}
-      />
+      {phase !== 'result' && (
+        <TapPad
+          enabled={phase !== 'listen'}
+          label={countIn !== null ? <CountIn beats={beatsPerBar} current={countIn} /> : padLabel}
+          flash={flash}
+          onTap={onTap}
+        />
+      )}
     </main>
   );
 }
