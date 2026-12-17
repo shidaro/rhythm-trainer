@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MusicControls } from '../components/MusicControls';
 import { offlineReady } from '../lib/offline';
 import type { AudioEngine, MetronomeSound, SoundSettings, TapSound } from '../audio/engine';
 
@@ -111,6 +112,12 @@ export function Settings({ engine, sounds, onChange, onBack, onOpenLab }: Props)
             onPointerUp={() => engine.hit(engine.ctx.currentTime + 0.02)}
           />
         </label>
+      </section>
+
+      <section className="card setting">
+        <h2>Тёплый вечер</h2>
+        <p className="muted">Гитара, бас и барабаны для чтения с листа в размере 4/4. Группа вступит после отсчёта.</p>
+        <MusicControls sounds={sounds} onChange={onChange} />
       </section>
 
       <button className="row lab-link" onClick={onOpenLab}>

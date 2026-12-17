@@ -101,6 +101,7 @@ export default function App() {
           engine={engine}
           exercise={exercise}
           sounds={sounds}
+          onChangeSounds={setSounds}
           offsetMs={offsetMs ?? 0}
           onBack={home}
           onOpenSettings={openSettings}

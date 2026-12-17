@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AudioEngine, SoundSettings } from '../audio/engine';
+import { playBacking, supportsBacking } from '../audio/backing/backing';
+import { useBacking } from '../audio/backing/useBacking';
+import { MusicControls } from '../components/MusicControls';
 import { Metronome } from '../audio/metronome';
 import { useAudioInterruption } from '../audio/useAudioInterruption';
 import { Notation } from '../components/Notation';
@@ -39,13 +42,16 @@ interface Props {
   engine: AudioEngine;
   exercise: Exercise;
   sounds: SoundSettings;
+  onChangeSounds: (sounds: SoundSettings) => void;
   offsetMs: number;
   onBack: () => void;
   onOpenSettings: () => void;
   onNext?: () => void;
 }
 
-export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onOpenSettings, onNext }: Props) {
+export function ExerciseScreen({
+  engine, exercise, sounds, onChangeSounds, offsetMs, onBack, onOpenSettings, onNext,
+}: Props) {
   const { rhythm, task } = exercise;
   const ear = task.mode === 'ear';
   const pulse = task.mode === 'pulse';
@@ -61,6 +67,9 @@ export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onO
   const [remaining, setRemaining] = useState(0);
   const [phase, setPhase] = useState<Phase>('ready');
   const [bpm, setBpm] = useState(exercise.bpm);
+  const canAccompany = supportsBacking(exercise);
+  const music = useBacking(engine.ctx, canAccompany ? sounds.music : 'off', bpm);
+  const stopMusic = useRef<(() => void) | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(() => load(METRONOME_KEY, true));
   const [current, setCurrent] = useState<number | undefined>(undefined);
   const [countIn, setCountIn] = useState<number | null>(null);
@@ -93,6 +102,8 @@ export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onO
   );
 
   const silence = useCallback(() => {
+    stopMusic.current?.();
+    stopMusic.current = null;
     metronomeRef.current?.stop();
     metronomeRef.current = null;
     segRef.current = null;
@@ -216,6 +227,12 @@ export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onO
     }
     const first = metronome.start(0.4);
     const audioStart = first + leadBeats * (60 / bpm);
+    if (music.buffer) {
+      stopMusic.current = playBacking(
+        engine.ctx, engine.musicBus, music.buffer, bpm, audioStart,
+        fromTick / beatTicks(rhythm.time), plan.maxBeats - leadBeats,
+      );
+    }
     segRef.current = { audioStart, startTick: fromTick };
     setCountIn(0);
     setProgress(fromTick);
@@ -373,6 +390,9 @@ export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onO
             метроном
           </label>
         </div>
+        {canAccompany && (
+          <MusicControls sounds={sounds} onChange={onChangeSounds} locked={locked} />
+        )}
         <div className="progress-track">
           <div className="progress-fill" ref={progressRef} hidden={internalPulse && phase === 'play'} />
         </div>
@@ -443,6 +463,12 @@ export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onO
         <p className={`status small ${running ? 'cue' : ''}`} role="status">{status}</p>
       )}
 
+      {music.loading && <p className="music-state muted" role="status">Готовим музыку…</p>}
+      {music.failed && !locked && (
+        <p className="music-state muted" role="status">
+          Можно играть без музыки. <button className="link" onClick={music.retry}>Загрузить ещё раз</button>
+        </p>
+      )}
       <div className={ear && phase === 'result' ? 'buttons ear-review' : 'buttons'}>
         {running ? (
           <button className={canPause ? '' : 'danger'} onClick={canPause ? pause : stop}>
@@ -457,11 +483,15 @@ export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onO
           </>
         ) : (
           <>
-            {(!ear || result) && <button onClick={() => begin('listen')}>{ear ? 'Образец' : 'Послушать'}</button>}
+            {(!ear || result) && (
+              <button disabled={music.loading} onClick={() => begin('listen')}>
+                {ear ? 'Образец' : 'Послушать'}
+              </button>
+            )}
             {ear && result && (
               <button disabled={!result.taps.length} onClick={() => runSegment('listen', 0, true)}>Мои удары</button>
             )}
-            <button className="primary" onClick={() => begin('play')}>
+            <button className="primary" disabled={music.loading} onClick={() => begin('play')}>
               {phase === 'result' ? 'Ещё раз' : ear ? 'Слушать и повторить' : 'Играть'}
             </button>
             {phase === 'result' && onNext && result && result.stars > 0 && <button onClick={onNext}>Дальше →</button>}

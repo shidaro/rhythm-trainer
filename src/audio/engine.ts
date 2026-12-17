@@ -2,6 +2,7 @@
 // volume buses, and mapping DOM event timestamps (performance.now clock) to
 // the audio clock.
 
+import type { Style } from './backing/backing';
 import * as drums from './drums';
 import type { Hit } from './drums';
 
@@ -13,6 +14,8 @@ export type MetronomeSound = 'click' | 'drums' | 'hihat' | 'cowbell';
 export type TapSound = 'snare' | 'clap' | 'woodblock' | 'kick' | 'none';
 
 export interface SoundSettings {
+  music: Style | 'off';
+  musicVolume: number;
   metronome: MetronomeSound;
   tap: TapSound;
   /** 0..1 */
@@ -22,6 +25,8 @@ export interface SoundSettings {
 }
 
 export const DEFAULT_SOUNDS: SoundSettings = {
+  music: 'off',
+  musicVolume: 0.35,
   metronome: 'drums',
   tap: 'snare',
   metronomeVolume: 0.7,
@@ -47,6 +52,7 @@ export class AudioEngine {
   readonly ctx: AudioContext;
   private readonly noise: AudioBuffer;
   private readonly metronomeBus: GainNode;
+  readonly musicBus: GainNode;
   private readonly tapBus: GainNode;
   private sounds: SoundSettings = DEFAULT_SOUNDS;
 
@@ -54,6 +60,8 @@ export class AudioEngine {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     this.noise = drums.createNoise(this.ctx);
     this.metronomeBus = this.ctx.createGain();
+    this.musicBus = this.ctx.createGain();
+    this.musicBus.connect(this.ctx.destination);
     this.tapBus = this.ctx.createGain();
     this.metronomeBus.connect(this.ctx.destination);
     this.tapBus.connect(this.ctx.destination);
@@ -63,6 +71,7 @@ export class AudioEngine {
   setSounds(s: SoundSettings): void {
     this.sounds = s;
     this.metronomeBus.gain.value = s.metronomeVolume;
+    this.musicBus.gain.setTargetAtTime(s.musicVolume, this.ctx.currentTime, 0.01);
     this.tapBus.gain.value = s.tapVolume;
   }
 

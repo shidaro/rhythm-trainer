@@ -1237,3 +1237,67 @@ button.icon {
     --rows: 1;
   }
 }
+
+.music-controls,
+.music-controls label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.notation-card .music-controls {
+  padding: 0 12px 6px;
+}
+
+.music-controls select {
+  font: inherit;
+  font-size: 1rem;
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--pad);
+  border-radius: 10px;
+  min-height: 44px;
+  padding-inline: 8px;
+}
+
+.music-controls input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.music-state {
+  text-align: center;
+  font-size: 0.85rem;
+}
+
+.exercise.is-result:has(.music-controls) {
+  --rows: 2;
+}
+
+@media (max-height: 810px) {
+  .exercise:has(.music-controls) {
+    --rows: 2;
+  }
+}
+
+@media (max-height: 770px) {
+  .exercise.is-result:has(.music-controls) .timing-breakdown {
+    margin-top: 6px;
+  }
+
+  .exercise.is-result:has(.timing-breakdown) .notation-viewport {
+    --rows: 1;
+  }
+}
+
+@media (max-height: 640px) {
+  .exercise:has(.music-controls),
+  .exercise:has(.music-controls) .notation-viewport {
+    --rows: 1;
+  }
+}
