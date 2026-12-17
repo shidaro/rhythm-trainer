@@ -1080,3 +1080,160 @@ button.icon {
     padding: 2px 0;
   }
 }
+
+.courses {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.courses button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  padding: 12px 4px;
+  font-size: 0.9rem;
+}
+
+.courses span {
+  max-width: 10ch;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.courses svg {
+  width: 25px;
+  height: 25px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.courses button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+@media (max-width: 420px) {
+  .reading-sections button {
+    font-size: 0.82rem;
+    padding-inline: 1px;
+  }
+}
+
+.training-guide {
+  padding: clamp(12px, 3vh, 30px) 12px;
+  display: grid;
+  gap: 12px;
+  text-align: center;
+}
+
+.pulse-guide,
+.ear-steps {
+  display: flex;
+  justify-content: space-evenly;
+}
+
+.pulse-guide > span,
+.ear-steps > span {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  flex: 1;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.training-guide b {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font-size: 1.15rem;
+  background: var(--pad);
+}
+
+.training-guide .active b,
+.training-guide .accented b {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+
+.ear-steps .active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.hit-count {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hit-count i {
+  background: var(--text);
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+}
+
+.training-guide small,
+.review-help {
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.review-help {
+  padding: 6px 12px 10px;
+}
+
+.exercise .buttons.ear-review {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ear-review button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+@media (max-height: 600px) {
+  .training-guide {
+    padding-block: 10px;
+    gap: 5px;
+  }
+
+  .training-guide b {
+    width: 32px;
+  }
+}
+
+.exercise.is-result:has(.review-help) {
+  --rows: 2;
+}
+
+@media (max-height: 650px) {
+  .exercise.is-result:has(.review-help) {
+    --rows: 1;
+  }
+}
+
+/* Tuplet numbers need additional space above each staff. */
+@media (max-height: 840px) {
+  .exercise .notation-viewport.triplets {
+    --rows: 2;
+  }
+}
+
+@media (max-height: 640px) {
+  .exercise .notation-viewport.triplets {
+    --rows: 1;
+  }
+}

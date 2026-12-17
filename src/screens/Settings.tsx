@@ -81,7 +81,7 @@ export function Settings({ engine, sounds, onChange, onBack, onOpenLab }: Props)
 
       <section className="card setting">
         <h2>Звук тапа</h2>
-        <p className="muted">Этим же звуком проигрывается ритм в режиме «Послушать».</p>
+        <p className="muted">Громкость тапа влияет и на образец. Если выбран вариант «Без звука», образец звучит как вуд-блок.</p>
         <div className="choices" role="radiogroup" aria-label="Звук тапа">
           {TAP_OPTIONS.map((o) => (
             <button

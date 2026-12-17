@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Beam, BarlineType, Dot, Formatter, Fraction, Renderer, Stave, StaveNote, Voice } from 'vexflow/bravura';
+import { Beam, BarlineType, Dot, Formatter, Fraction, Renderer, Stave, StaveNote, Tuplet, Voice } from 'vexflow/bravura';
 import { PPQ, beatTicks, flatten, measureTicks } from '../core/rhythm';
 import type { Rhythm, RhythmEvent } from '../core/rhythm';
 import type { TapGrade } from '../core/scoring';
@@ -69,8 +69,10 @@ function drawRhythm(
   const scale = width < 420 ? 1.15 : 1.35;
   const logical = width / scale;
   const rows = rhythm.measures.length;
+  const extra = rhythm.measures.some((bar) => bar.some((e) => e.triplet)) ? 23 : 0;
+  const rowHeight = ROW_H + extra;
   const renderer = new Renderer(host, Renderer.Backends.SVG);
-  renderer.resize(width, Math.ceil(rows * ROW_H * scale));
+  renderer.resize(width, Math.ceil(rows * rowHeight * scale));
   const ctx = renderer.getContext();
   ctx.scale(scale, scale);
   const svg = host.querySelector('svg')!;
@@ -84,10 +86,10 @@ function drawRhythm(
   let flatIndex = 0;
 
   rhythm.measures.forEach((events, m) => {
-    const y0 = m * ROW_H;
-    backgrounds.push(svgEl('rect', { x: 0, y: y0, width: logical, height: ROW_H, class: `row-bg row-${m}` }));
+    const y0 = m * rowHeight;
+    backgrounds.push(svgEl('rect', { x: 0, y: y0, width: logical, height: rowHeight, class: `row-bg row-${m}` }));
 
-    const stave = new Stave(NUM_W, y0 - STAVE_TOP_TRIM, logical - NUM_W - 2);
+    const stave = new Stave(NUM_W, y0 + extra - STAVE_TOP_TRIM, logical - NUM_W - 2);
     stave.setConfigForLines([
       { visible: false },
       { visible: false },
@@ -112,12 +114,17 @@ function drawRhythm(
     const first = flatIndex;
     flatIndex += events.length;
 
+    const tuplets = events.flatMap((e, i) => e.triplet === 1
+      ? [new Tuplet(notes.slice(i, i + 3), { numNotes: 3, notesOccupied: 2, bracketed: false })]
+      : [],
+    );
     const voice = new Voice({ numBeats: rhythm.time.beats, beatValue: rhythm.time.unit });
     voice.addTickables(notes);
     const beams = Beam.generateBeams(notes, { groups: beamGroups(rhythm), stemDirection: 1 });
     new Formatter().joinVoices([voice]).formatToStave([voice], stave);
     voice.draw(ctx, stave);
     beams.forEach((b) => b.setContext(ctx).draw());
+    tuplets.forEach((t) => t.setContext(ctx).draw());
 
     const dotY = lineY + 28;
     const centre = (n: StaveNote) => (n.getNoteHeadBeginX() + n.getNoteHeadEndX()) / 2;
@@ -172,7 +179,7 @@ function drawRhythm(
     });
     previous = taps;
   }
-  return { glyphs, backgrounds, updateMarks, rowPx: ROW_H * scale };
+  return { glyphs, backgrounds, updateMarks, rowPx: rowHeight * scale };
 }
 
 /** Renders a rhythm one measure per row on a single-line staff, scrolling to follow the playhead. */
@@ -185,6 +192,7 @@ export function Notation({ rhythm, current, focusMeasure, taps, missed }: Props)
   const rowPx = drawing?.rowPx;
 
   const flat = useMemo(() => flatten(rhythm), [rhythm]);
+  const triplets = flat.some((note) => note.event.triplet);
   const currentMeasure = current === undefined ? undefined : flat[current]?.measure;
 
   useEffect(() => {
@@ -249,7 +257,7 @@ export function Notation({ rhythm, current, focusMeasure, taps, missed }: Props)
 
   const height = rowPx ? `calc(${rowPx}px * min(var(--rows, 3), ${rhythm.measures.length}))` : undefined;
   return (
-    <div className="notation-viewport" ref={viewportRef} style={{ height }}>
+    <div className={triplets ? 'notation-viewport triplets' : 'notation-viewport'} ref={viewportRef} style={{ height }}>
       <div className="notation" ref={hostRef} aria-label="Ноты" />
     </div>
   );

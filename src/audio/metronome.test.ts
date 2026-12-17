@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AudioEngine } from './engine';
+import type { MetronomeOptions } from './metronome';
 import { Metronome } from './metronome';
 
-function setup(bpm: number, tailS = 0, maxBeats = 4, preview?: number[]) {
+function setup(bpm: number, tailS = 0, maxBeats = 4, preview?: number[], pattern?: Pick<MetronomeOptions, 'accent' | 'audible'>) {
   vi.useFakeTimers();
   let time = 0;
   const stop = vi.fn();
@@ -19,7 +20,7 @@ function setup(bpm: number, tailS = 0, maxBeats = 4, preview?: number[]) {
     rhythmNote,
   } as unknown as AudioEngine;
   const onEnd = vi.fn();
-  const metro = new Metronome(engine, { bpm, beatsPerBar: 4, maxBeats, tailS, onEnd, preview });
+  const metro = new Metronome(engine, { bpm, beatsPerBar: 4, maxBeats, tailS, onEnd, preview, ...pattern });
   const advance = (to: number) => {
     time = to;
     vi.advanceTimersByTime(25);
@@ -96,4 +97,14 @@ it('schedules preview notes just ahead of playback and cancels them on stop', ()
   expect(stop).toHaveBeenCalledTimes(7);
   advance(first + 384);
   expect(rhythmNote).toHaveBeenCalledTimes(2);
+});
+
+it('keeps silent beats on the clock and applies custom accents', () => {
+  const { metro, advance, beat } = setup(60, 0, 4, undefined, {
+    audible: (i) => i !== 2,
+    accent: (i) => i === 1,
+  });
+  const start = metro.start(0.4);
+  for (let t = 0; t < 5; t += 0.025) advance(t);
+  expect(beat.mock.calls).toEqual([[start, false], [start + 1, true], [start + 3, false]]);
 });

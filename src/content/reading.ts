@@ -1,23 +1,6 @@
 // "Read and play" exercises. Rhythm format: see parseRhythm in core/rhythm.ts.
 
-import { parseRhythm } from '../core/rhythm';
-import type { Rhythm } from '../core/rhythm';
-
-export interface Exercise {
-  id: string;
-  title: string;
-  hint: string;
-  bpm: number;
-  rhythm: Rhythm;
-}
-
-const def = (id: string, title: string, hint: string, bpm: number, src: string): Exercise => ({
-  id,
-  title,
-  hint,
-  bpm,
-  rhythm: parseRhythm(src),
-});
+import { exercise as def } from './exercise';
 
 const basics = [
   def('r01', 'Четверти', 'Один тап на каждый щелчок метронома.', 80, '4/4: q q q q | q q q q'),
@@ -74,10 +57,32 @@ const long = [
     repeat(128, quarters)),
 ];
 
+const advanced = [
+  def('r22', 'Первые триоли', 'Три восьмые под цифрой 3 звучат за один щелчок.', 65,
+    '2/4: tri q | q tri | tri tri | h | q tri | tri q | tri tri | h'),
+  def('r23', 'Две или три', 'Чередуй две восьмые и триоль, сохраняя скорость доли.', 70,
+    '2/4: 8 8 tri | tri 8 8 | tri tri | q q | tri 8 8 | 8 8 tri | q tri | h'),
+  def('r24', 'Триоли в вальсе', 'Три доли в такте. Триоль умещается в одну из них.', 75,
+    '3/4: tri q q | q tri q | q q tri | h. | tri qr q | q tri 8 8 | tri tri q | h.'),
+  def('r25', 'Размер 6/8', 'Два щелчка в такте. Считай по три восьмые на каждый.', 65,
+    '6/8: 8 8 8 8 8 8 | q. q. | 8 8 8 q. | q. 8 8 8 | q 8 q 8 | 8 q 8 q | 8 8 8 q 8 | h.'),
+  def('r26', 'Паузы в 6/8', 'Сохраняй две группы по три восьмые, даже когда доля начинается с паузы.', 70,
+    '6/8: 8 8 8 8r 8 8 | 8r 8 8 q. | q 8 8 8 8 | q. q.r | 8r 8 8 8r 8 8 | 8 8 8 q 8 | 8 q 8 8 8 | h.'),
+  def('r27', 'Размер 9/8', 'Три щелчка в такте. Каждый равен четверти с точкой.', 70,
+    '9/8: q. q. q. | 8 8 8 q. q. | q. 8 8 8 q 8 | q 8 8 q q. | 8 8 8 8 8 8 8 8 8 | q. q.r q. | 8 q q 8 8 8 8 | h. q.'),
+  def('r28', 'Размер 12/8', 'Четыре щелчка, по три восьмые на каждый. Следи за паузами.', 75,
+    '12/8: q. q. q. q. | q 8 q 8 q 8 q 8 | 8 8 8 q. 8 8 8 q. | h. h. | q. 8r 8 8 q. 8r 8 8 | 8 q q 8 q. q. | q 8 q 8 8 8 8 q. | h. q. q.r'),
+  def('r29', 'Пять долей', 'Считай «раз-два-три, раз-два». Пять щелчков в такте.', 90,
+    '5/4: q q q h | h q q q | q 8 8 q h | h. h | q qr q q q | 8 8 q q 8 8 q | q q q qr q | h. h'),
+  def('r30', 'Смешанный ритм', 'Переходи от восьмых к триолям и шестнадцатым, сохраняя пульс.', 70,
+    '4/4: q 8 8 tri q | 16 16 8 q tri q | 8 q 8 q 8 8 | h q qr | tri 8 8 q q | q 8. 16 tri q | 8 16 16 16 16 8 q 8 8 | w'),
+];
+
 export const READING_SECTIONS = [
   { title: 'Основы', exercises: basics },
   { title: 'Практика', exercises: practice },
   { title: 'Длинные', exercises: long },
+  { title: 'Сложные', exercises: advanced },
 ];
 
 export const READING = READING_SECTIONS.flatMap((section) => section.exercises);

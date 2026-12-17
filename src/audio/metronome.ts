@@ -10,6 +10,8 @@ export interface MetronomeOptions {
   maxBeats?: number;
   /** Return false to keep a beat silent without changing the duration. */
   audible?: (index: number) => boolean;
+  /** Override the normal first-beat accent. */
+  accent?: (index: number) => boolean;
   /** Sorted demonstration notes in seconds from the first count-in click. */
   preview?: readonly number[];
   /** Extra time to receive latency-corrected taps after the last beat interval. */
@@ -70,7 +72,8 @@ export class Metronome {
     const horizon = this.engine.ctx.currentTime + SCHEDULE_AHEAD_S;
     while (this.index < maxBeats && this.first + this.index * period < horizon) {
       if (this.opts.audible?.(this.index) ?? true) {
-        this.track(this.engine.beat(this.first + this.index * period, this.index % beatsPerBar === 0));
+        const accent = this.opts.accent?.(this.index) ?? this.index % beatsPerBar === 0;
+        this.track(this.engine.beat(this.first + this.index * period, accent));
       }
       this.index++;
     }

@@ -1,8 +1,12 @@
-import { READING_SECTIONS } from '../content/reading';
+import { COURSES } from '../content/catalog';
+import type { Mode } from '../content/catalog';
+import { pulsesPerBar } from '../core/rhythm';
 import { fmtDuration, fmtMeasures } from '../lib/format';
 import { loadProgress } from '../lib/progress';
 
 interface Props {
+  mode: Mode;
+  onModeChange: (mode: Mode) => void;
   section: number;
   onSectionChange: (index: number) => void;
   offsetMs: number | null;
@@ -11,8 +15,9 @@ interface Props {
   onOpenSettings: () => void;
 }
 
-export function Home({ section, onSectionChange, offsetMs, onOpenExercise, onOpenLab, onOpenSettings }: Props) {
+export function Home({ mode, onModeChange, section, onSectionChange, offsetMs, onOpenExercise, onOpenLab, onOpenSettings }: Props) {
   const progress = loadProgress();
+  const { title, sections } = COURSES[mode];
   return (
     <main className="app">
       <header className="top">
@@ -30,18 +35,30 @@ export function Home({ section, onSectionChange, offsetMs, onOpenExercise, onOpe
       )}
 
       <section>
-        <h2 className="section-title">Чтение с листа</h2>
-        <div className="reading-sections" role="group" aria-label="Разделы чтения с листа">
-          {READING_SECTIONS.map(({ title }, index) => (
+        <div className="courses" role="group" aria-label="Режим тренировки">
+          {(['pulse', 'ear', 'reading'] as const).map((key) => (
+            <button key={key} aria-pressed={mode === key} onClick={() => onModeChange(key)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                {key === 'pulse' && <path d="M2 12h4l3-9 5 18 3-9h5" />}
+                {key === 'ear' && <path d="M3 16v-5a9 9 0 0 1 18 0v5M3 13h4v7H5a2 2 0 0 1-2-2zM21 13h-4v7h2a2 2 0 0 0 2-2z" />}
+                {key === 'reading' && <path d="M9 17V5l12-2v12M9 9l12-2M9 17a3.5 2.5 0 1 1-7 0 3.5 2.5 0 1 1 7 0M21 15a3.5 2.5 0 1 1-7 0 3.5 2.5 0 1 1 7 0" />}
+              </svg>
+              <span>{COURSES[key].title}</span>
+            </button>
+          ))}
+        </div>
+        <div className="reading-sections" role="group" aria-label={title}>
+          {sections.map(({ title }, index) => (
             <button key={title} aria-pressed={section === index} onClick={() => onSectionChange(index)}>
               {title}
             </button>
           ))}
         </div>
         <ol className="list">
-          {READING_SECTIONS[section].exercises.map((ex, i) => {
+          {sections[section].exercises.map((ex, i) => {
             const bars = ex.rhythm.measures.length;
-            const duration = (bars * ex.rhythm.time.beats * 60) / ex.bpm;
+            const length = mode === 'ear' ? 2 * (bars + 1) : bars;
+            const duration = (length * pulsesPerBar(ex.rhythm.time) * 60) / ex.bpm;
             const best = progress[ex.id];
             return (
               <li key={ex.id}>

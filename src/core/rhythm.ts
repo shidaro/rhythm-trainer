@@ -10,6 +10,8 @@ export interface RhythmEvent {
   value: NoteValue;
   dotted: boolean;
   rest: boolean;
+  /** Position within a group of three eighths occupying one quarter. */
+  triplet?: 1 | 2 | 3;
 }
 
 export interface TimeSignature {
@@ -32,6 +34,7 @@ const BASE_TICKS: Record<NoteValue, number> = {
 };
 
 export function eventTicks(e: RhythmEvent): number {
+  if (e.triplet) return PPQ / 3;
   const base = BASE_TICKS[e.value];
   return e.dotted ? base * 1.5 : base;
 }
@@ -40,13 +43,18 @@ export function measureTicks(time: TimeSignature): number {
   return time.beats * ((PPQ * 4) / time.unit);
 }
 
+/** Compound meters use a dotted quarter as the metronome pulse. */
+export function pulsesPerBar(time: TimeSignature): number {
+  return time.unit === 8 && time.beats >= 6 && time.beats % 3 === 0 ? time.beats / 3 : time.beats;
+}
+
 export function beatTicks(time: TimeSignature): number {
-  return (PPQ * 4) / time.unit;
+  return measureTicks(time) / pulsesPerBar(time);
 }
 
 /**
  * Parses a compact rhythm string, e.g. `"4/4: q q 8 8 q | h qr q"`.
- * Tokens: w h q 8 16, optional `.` (dotted), optional `r` (rest). `|` separates measures.
+ * Tokens: w h q 8 16, `tri` (three triplet eighths), optional `.` (dotted), optional `r` (rest). `|` separates measures.
  */
 export function parseRhythm(src: string): Rhythm {
   const m = /^\s*(\d+)\/(\d+)\s*:(.*)$/s.exec(src);
@@ -60,7 +68,10 @@ export function parseRhythm(src: string): Rhythm {
     .map((part) => part.trim())
     .filter(Boolean)
     .map((part, mi) => {
-      const events = part.split(/\s+/).map((tok) => {
+      const events = part.split(/\s+/).flatMap<RhythmEvent>((tok) => {
+        if (tok === 'tri') {
+          return ([1, 2, 3] as const).map((triplet) => ({ value: '8', dotted: false, rest: false, triplet }));
+        }
         const t = /^(w|h|q|8|16)(\.?)(r?)$/.exec(tok);
         if (!t) throw new Error(`Непонятный символ "${tok}" в такте ${mi + 1}`);
         return { value: t[1] as NoteValue, dotted: t[2] === '.', rest: t[3] === 'r' };
@@ -101,7 +112,7 @@ export function totalTicks(r: Rhythm): number {
   return r.measures.length * measureTicks(r.time);
 }
 
-/** Seconds per tick at a tempo where `bpm` counts beats of the time signature's unit. */
+/** Seconds per tick at the given metronome tempo. */
 export function secondsPerTick(r: Rhythm, bpm: number): number {
   return 60 / bpm / beatTicks(r.time);
 }

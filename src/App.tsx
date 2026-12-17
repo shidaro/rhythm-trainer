@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AudioEngine } from './audio/engine';
 import type { SoundSettings } from './audio/engine';
-import { READING_SECTIONS, getExercise } from './content/reading';
+import { COURSES } from './content/catalog';
+import type { Mode } from './content/catalog';
 import { loadSounds, saveSounds } from './lib/settings';
 import { load, remove, save } from './lib/storage';
 import { ExerciseScreen } from './screens/ExerciseScreen';
@@ -17,15 +18,21 @@ type Route =
 
 const OFFSET_KEY = 'rt.offsetMs';
 
+function savedSection(mode: Mode) {
+  const index = load<number>(`rt.${mode}Section`, 0);
+  return Number.isInteger(index) && COURSES[mode].sections[index] ? index : 0;
+}
+
 export default function App() {
   const [engine, setEngine] = useState<AudioEngine | null>(null);
   const [route, setRoute] = useState<Route>({ name: 'home' });
   const [offsetMs, setOffsetMs] = useState<number | null>(() => load<number | null>(OFFSET_KEY, null));
 
-  const [section, setSection] = useState(() => {
-    const saved = load('rt.readingSection', 0);
-    return READING_SECTIONS[saved] ? saved : 0;
+  const [mode, setMode] = useState<Mode>(() => {
+    const saved = load<Mode>('rt.mode', 'reading');
+    return Object.hasOwn(COURSES, saved) ? saved : 'reading';
   });
+  const [section, setSection] = useState(() => savedSection(mode));
   const [sounds, setSounds] = useState<SoundSettings>(loadSounds);
 
   useEffect(() => {
@@ -55,7 +62,7 @@ export default function App() {
     return (
       <main className="app start">
         <h1>Тренажёр ритма</h1>
-        <p className="muted">Чувство ритма и чтение нот</p>
+        <p className="muted">Пульс, слух и чтение с листа</p>
         <button className="primary big" onClick={unlock}>
           Начать
         </button>
@@ -84,15 +91,16 @@ export default function App() {
   }
 
   if (route.name === 'exercise') {
-    const exercise = getExercise(route.id);
+    const { exercises } = COURSES[mode].sections[section];
+    const exercise = exercises.find((ex) => ex.id === route.id);
     if (exercise) {
-      const { exercises } = READING_SECTIONS[section];
       const next = exercises[exercises.indexOf(exercise) + 1];
       return (
         <ExerciseScreen
           key={exercise.id}
           engine={engine}
           exercise={exercise}
+          sounds={sounds}
           offsetMs={offsetMs ?? 0}
           onBack={home}
           onOpenSettings={openSettings}
@@ -104,10 +112,16 @@ export default function App() {
 
   return (
     <Home
+      mode={mode}
+      onModeChange={(next) => {
+        setMode(next);
+        setSection(savedSection(next));
+        save('rt.mode', next);
+      }}
       section={section}
       onSectionChange={(index) => {
         setSection(index);
-        save('rt.readingSection', index);
+        save(`rt.${mode}Section`, index);
       }}
       offsetMs={offsetMs}
       onOpenExercise={(id) => setRoute({ name: 'exercise', id })}

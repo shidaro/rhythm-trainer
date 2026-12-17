@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AudioEngine } from '../audio/engine';
+import type { AudioEngine, SoundSettings } from '../audio/engine';
 import { Metronome } from '../audio/metronome';
 import { useAudioInterruption } from '../audio/useAudioInterruption';
 import { Notation } from '../components/Notation';
@@ -8,8 +8,10 @@ import { TimingBreakdown } from '../components/TimingBreakdown';
 import { CountIn } from '../components/CountIn';
 import { TapPad } from '../components/TapPad';
 import type { Flash } from '../components/TapPad';
-import type { Exercise } from '../content/reading';
-import { beatTicks, flatten, measureTicks, noteOnsets, secondsPerTick, totalTicks } from '../core/rhythm';
+import { TrainingGuide } from '../components/TrainingGuide';
+import type { Exercise } from '../content/exercise';
+import { planSession, pulseAccuracy } from '../core/session';
+import { beatTicks, flatten, measureTicks, noteOnsets, pulsesPerBar, secondsPerTick, totalTicks } from '../core/rhythm';
 import { inputStart, matchWindowMs, rewindScore, scoreRhythm } from '../core/scoring';
 import type { ScoreResult } from '../core/scoring';
 import { EPSILON_MS } from '../core/timing';
@@ -36,20 +38,26 @@ interface Segment {
 interface Props {
   engine: AudioEngine;
   exercise: Exercise;
+  sounds: SoundSettings;
   offsetMs: number;
   onBack: () => void;
   onOpenSettings: () => void;
   onNext?: () => void;
 }
 
-export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSettings, onNext }: Props) {
-  const { rhythm } = exercise;
+export function ExerciseScreen({ engine, exercise, sounds, offsetMs, onBack, onOpenSettings, onNext }: Props) {
+  const { rhythm, task } = exercise;
+  const ear = task.mode === 'ear';
+  const pulse = task.mode === 'pulse';
+  const internalPulse = task.mode === 'pulse' && task.clicks.some((bar) => bar.includes('-'));
   const flat = useMemo(() => flatten(rhythm), [rhythm]);
-  const beatsPerBar = rhythm.time.beats;
+  const beatsPerBar = pulsesPerBar(rhythm.time);
   const total = totalTicks(rhythm);
   const bars = rhythm.measures.length;
   const perMeasure = measureTicks(rhythm.time);
 
+  const [demonstrating, setDemonstrating] = useState(false);
+  const [replay, setReplay] = useState(false);
   const [remaining, setRemaining] = useState(0);
   const [phase, setPhase] = useState<Phase>('ready');
   const [bpm, setBpm] = useState(exercise.bpm);
@@ -89,6 +97,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
     metronomeRef.current = null;
     segRef.current = null;
     setCurrent(undefined);
+    setDemonstrating(false);
     setCountIn(null);
     void releaseAwake();
   }, []);
@@ -112,6 +121,18 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
       const seg = segRef.current;
       if (!seg) return;
       const now = engine.audibleNow();
+      if (ear && phase === 'play') {
+        const barSeconds = beatsPerBar * period;
+        const demoEnd = seg.audioStart - barSeconds;
+        if (now < demoEnd) {
+          const demoStart = demoEnd - total * spt;
+          const beat = Math.floor((now - (demoStart - barSeconds)) / period);
+          setCountIn(now < demoStart ? Math.max(0, beat + 1) : null);
+          setProgress(Math.max(0, (now - demoStart) / spt));
+          return;
+        }
+        setDemonstrating(false);
+      }
       if (now < seg.audioStart) {
         const beat = Math.floor((now - (seg.audioStart - beatsPerBar * period)) / period);
         setCountIn(Math.max(0, beat + 1));
@@ -144,7 +165,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [phase, engine, bpm, spt, flat, beatsPerBar, total, bars, windowS, offsetMs, setProgress]);
+  }, [phase, engine, bpm, spt, flat, beatsPerBar, total, bars, windowS, offsetMs, setProgress, ear]);
 
   const updateAttempt = (score: ScoreResult) => {
     attemptRef.current = score;
@@ -167,20 +188,17 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
     setPhase('result');
   };
 
-  /** Plays from `fromTick` (a measure start) to the end, after a one-bar count-in. */
-  const runSegment = (kind: 'play' | 'listen', fromTick: number) => {
+  const runSegment = (kind: 'play' | 'listen', fromTick: number, playTaps = false) => {
     silence();
-    const countInBeats = beatsPerBar;
-    const remainingBeats = Math.round((total - fromTick) / beatTicks(rhythm.time));
-    const period = 60 / bpm;
+    setReplay(playTaps);
+    setDemonstrating(ear && kind === 'play');
+    const notes = playTaps && result
+      ? result.taps.map((tap) => ({ time: tap.time * resultBpm / bpm }))
+      : onsets;
+    const { leadBeats, ...plan } = planSession(exercise, bpm, kind, fromTick, metronomeOn, notes);
     const metronome = new Metronome(engine, {
       bpm,
-      beatsPerBar,
-      maxBeats: countInBeats + remainingBeats,
-      audible: (i) => i < countInBeats || metronomeOn,
-      preview: kind === 'listen'
-        ? onsets.filter((o) => o.time >= fromTick * spt).map((o) => countInBeats * period + o.time - fromTick * spt)
-        : undefined,
+      ...plan,
       tailS: kind === 'play' ? Math.max(0, offsetMs / 1000) : 0,
       onEnd:
         kind === 'play'
@@ -197,7 +215,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
       });
     }
     const first = metronome.start(0.4);
-    const audioStart = first + countInBeats * period;
+    const audioStart = first + leadBeats * (60 / bpm);
     segRef.current = { audioStart, startTick: fromTick };
     setCountIn(0);
     setProgress(fromTick);
@@ -245,6 +263,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
   };
 
   const onTap = (timeStamp: number) => {
+    if (demonstrating) return;
     engine.tapNow();
     const seg = segRef.current;
     const attempt = attemptRef.current;
@@ -258,7 +277,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
     const score = scoreRhythm(onsets, [...attempt.taps.map((tap) => tap.time), time], 0);
     updateAttempt(score);
     const last = score.taps.at(-1)!;
-    setFlash({ grade: last.grade === 'extra' ? 'miss' : last.grade, key: timeStamp });
+    setFlash({ grade: ear || internalPulse ? 'neutral' : last.grade === 'extra' ? 'miss' : last.grade, key: timeStamp });
   };
 
   const resultMissed = useMemo(
@@ -278,26 +297,34 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
       }
     : null;
 
+  const accuracy = internalPulse && result ? pulseAccuracy(task, beatTicks(rhythm.time), flat, result.notes) : null;
   const running = phase === 'play' || phase === 'listen';
   useAudioInterruption(engine.ctx, running, () => {
     if (!segRef.current) return;
-    if (phase === 'play') pause();
+    if (phase === 'play' && !ear) pause();
     else stop();
   });
   const locked = running || phase === 'paused';
+  const reveal = phase === 'result' || (phase === 'listen' && !!result);
+  const showSheet = task.mode === 'reading' || reveal;
+  const canPause = phase === 'play' && !ear;
   let status = exercise.hint;
-  if (running && countIn === 0) status = 'Приготовься…';
+  if (phase === 'ready' && ear && !sounds.tapVolume) status = 'Чтобы услышать образец, увеличь громкость тапа в настройках.';
+  else if (phase === 'ready' && pulse && !sounds.metronomeVolume) status = 'Увеличь громкость метронома в настройках.';
+  else if (running && countIn === 0) status = 'Приготовься…';
+  else if (demonstrating) status = countIn !== null ? 'Сначала послушай' : 'Запоминай ритм';
   else if (running && countIn !== null) status = phase === 'play' ? 'Вступай после отсчёта' : 'Сейчас прозвучит ритм';
-  else if (phase === 'play') status = 'Играй!';
-  else if (phase === 'listen') status = 'Слушай ритм';
+  else if (phase === 'play') status = ear ? 'Повтори!' : pulse ? exercise.hint : 'Играй!';
+  else if (phase === 'listen') status = replay ? 'Твои удары' : 'Слушай ритм';
   else if (phase === 'paused') status = `Пауза. Продолжишь с такта ${pausedTick / perMeasure + 1}`;
 
-  const padLabel = phase === 'play' ? '' : phase === 'listen' ? 'Слушай' : 'Тапай здесь';
+  const padLabel = demonstrating || phase === 'listen' ? 'Слушай' : phase === 'play' ? '' : 'Тапай здесь';
   const restarting = phase === 'paused' || (phase === 'play' && countIn !== null);
 
-  const focusMeasure = restarting ? pausedTick / perMeasure : phase === 'result' ? bars - 1 : undefined;
+  const reviewMeasure = ear ? 0 : bars - 1;
+  const focusMeasure = restarting ? pausedTick / perMeasure : phase === 'result' ? reviewMeasure : undefined;
   const bar = current === undefined ? focusMeasure ?? (countIn === null ? bars - 1 : 0) : flat[current].measure;
-  const position = running || phase === 'paused'
+  const position = (running && !internalPulse) || phase === 'paused'
     ? `Такт ${bar + 1} из ${bars} · осталось ${fmtDuration(remaining)}`
     : `${fmtMeasures(bars)} · ${fmtDuration(total * spt)}`;
 
@@ -309,7 +336,12 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
         </button>
         <div className="exercise-title">
           <h1>{exercise.title}</h1>
-          {bars >= 8 && <small className="exercise-meta">{position}</small>}
+          {(bars >= 8 || ear || beatsPerBar !== rhythm.time.beats) && (
+            <small className="exercise-meta">
+              {ear ? fmtMeasures(bars) : position}
+              {beatsPerBar !== rhythm.time.beats && ' · ♩. = 1 доля'}
+            </small>
+          )}
         </div>
         <button className="icon" onClick={onOpenSettings} disabled={locked} aria-label="Настройки">
           ⚙︎
@@ -333,8 +365,8 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
           <label className="switch">
             <input
               type="checkbox"
-              checked={metronomeOn}
-              disabled={running}
+              checked={pulse || metronomeOn}
+              disabled={running || pulse}
               onChange={(e) => setMetronomeOn(e.target.checked)}
             />
             <span className="track" aria-hidden />
@@ -342,15 +374,28 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
           </label>
         </div>
         <div className="progress-track">
-          <div className="progress-fill" ref={progressRef} />
+          <div className="progress-fill" ref={progressRef} hidden={internalPulse && phase === 'play'} />
         </div>
-        <Notation
-          rhythm={rhythm}
-          current={current}
-          focusMeasure={focusMeasure}
-          taps={shownTaps}
-          missed={shownMissed}
-        />
+        {showSheet ? (
+          <Notation
+            rhythm={rhythm}
+            current={current}
+            focusMeasure={focusMeasure}
+            taps={replay && phase === 'listen' ? dots : shownTaps}
+            missed={replay && phase === 'listen' ? resultMissed : shownMissed}
+          />
+        ) : (
+          <TrainingGuide
+            exercise={exercise}
+            bar={internalPulse || phase === 'ready' ? 0 : bar}
+            playing={running}
+            demonstrating={demonstrating}
+            counting={countIn !== null}
+          />
+        )}
+        {phase === 'result' && (pulse || ear) && (
+          <p className="review-help muted">Ноты — образец. Точки — твои удары, пустые кружки — пропуски.</p>
+        )}
       </section>
 
       {phase === 'result' && result && counts ? (
@@ -387,16 +432,21 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
               В среднем на {Math.abs(result.meanMs).toFixed(0)} мс {result.meanMs < 0 ? 'раньше' : 'позже'}
             </p>
           )}
+          {accuracy && (
+            <p className="muted tendency">
+              Со щелчком {accuracy.withClick.hits}/{accuracy.withClick.total} · В тишине {accuracy.silent.hits}/{accuracy.silent.total}
+            </p>
+          )}
           {bars >= 32 && <TimingBreakdown rhythm={rhythm} result={result} />}
         </section>
       ) : (
         <p className={`status small ${running ? 'cue' : ''}`} role="status">{status}</p>
       )}
 
-      <div className="buttons">
+      <div className={ear && phase === 'result' ? 'buttons ear-review' : 'buttons'}>
         {running ? (
-          <button className={phase === 'play' ? '' : 'danger'} onClick={phase === 'play' ? pause : stop}>
-            {phase === 'play' ? 'Пауза' : 'Стоп'}
+          <button className={canPause ? '' : 'danger'} onClick={canPause ? pause : stop}>
+            {canPause ? 'Пауза' : 'Стоп'}
           </button>
         ) : phase === 'paused' ? (
           <>
@@ -407,9 +457,12 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
           </>
         ) : (
           <>
-            <button onClick={() => begin('listen')}>Послушать</button>
+            {(!ear || result) && <button onClick={() => begin('listen')}>{ear ? 'Образец' : 'Послушать'}</button>}
+            {ear && result && (
+              <button disabled={!result.taps.length} onClick={() => runSegment('listen', 0, true)}>Мои удары</button>
+            )}
             <button className="primary" onClick={() => begin('play')}>
-              {phase === 'result' ? 'Ещё раз' : 'Играть'}
+              {phase === 'result' ? 'Ещё раз' : ear ? 'Слушать и повторить' : 'Играть'}
             </button>
             {phase === 'result' && onNext && result && result.stars > 0 && <button onClick={onNext}>Дальше →</button>}
           </>
@@ -418,7 +471,7 @@ export function ExerciseScreen({ engine, exercise, offsetMs, onBack, onOpenSetti
 
       {phase !== 'result' && (
         <TapPad
-          enabled={phase !== 'listen'}
+          enabled={phase !== 'listen' && !demonstrating}
           label={countIn !== null ? <CountIn beats={beatsPerBar} current={countIn} /> : padLabel}
           flash={flash}
           onTap={onTap}
