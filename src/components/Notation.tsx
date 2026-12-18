@@ -66,7 +66,10 @@ function drawRhythm(
   width: number,
 ) {
   // Draw in a smaller logical space and scale up: bigger, easier-to-read notes on phones.
-  const scale = width < 420 ? 1.15 : 1.35;
+  // Dense generated measures may have up to 20 sixteenths on one row.
+  const longest = Math.max(...rhythm.measures.map((bar) => bar.length));
+  const baseScale = width < 420 ? 1.15 : 1.35;
+  const scale = longest > 12 ? Math.min(baseScale, width / (NUM_W + 16 + longest * 19)) : baseScale;
   const logical = width / scale;
   const rows = rhythm.measures.length;
   const extra = rhythm.measures.some((bar) => bar.some((e) => e.triplet)) ? 23 : 0;

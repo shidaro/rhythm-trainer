@@ -11,11 +11,12 @@ interface Props {
   onSectionChange: (index: number) => void;
   offsetMs: number | null;
   onOpenExercise: (id: string) => void;
+  onGenerator: () => void;
   onOpenLab: () => void;
   onOpenSettings: () => void;
 }
 
-export function Home({ mode, onModeChange, section, onSectionChange, offsetMs, onOpenExercise, onOpenLab, onOpenSettings }: Props) {
+export function Home({ mode, onModeChange, section, onSectionChange, offsetMs, onOpenExercise, onGenerator, onOpenLab, onOpenSettings }: Props) {
   const progress = loadProgress();
   const { title, sections } = COURSES[mode];
   return (
@@ -47,6 +48,15 @@ export function Home({ mode, onModeChange, section, onSectionChange, offsetMs, o
             </button>
           ))}
         </div>
+        {mode === 'reading' && (
+          <button className="row generator-link" onClick={onGenerator}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3.5M14 9c1-2 2-3 4-3h3m-3-3 3 3-3 3" />
+            </svg>
+            <span className="title">Генератор ритмов</span>
+            <span aria-hidden>→</span>
+          </button>
+        )}
         <div className="reading-sections" role="group" aria-label={title}>
           {sections.map(({ title }, index) => (
             <button key={title} aria-pressed={section === index} onClick={() => onSectionChange(index)}>

@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AudioEngine } from './audio/engine';
 import type { SoundSettings } from './audio/engine';
 import { COURSES } from './content/catalog';
 import type { Mode } from './content/catalog';
+import { generate, generatedExercise } from './core/generator';
+import type { GeneratorOptions } from './core/generator';
+import { loadGenerated, saveGenerated } from './lib/generator';
+import { Generator } from './screens/Generator';
 import { loadSounds, saveSounds } from './lib/settings';
 import { load, remove, save } from './lib/storage';
 import { ExerciseScreen } from './screens/ExerciseScreen';
@@ -13,6 +17,8 @@ import { TimingLab } from './screens/TimingLab';
 type Route =
   | { name: 'home' }
   | { name: 'lab' }
+  | { name: 'generator' }
+  | { name: 'generated' }
   | { name: 'settings'; back: Route }
   | { name: 'exercise'; id: string };
 
@@ -33,6 +39,8 @@ export default function App() {
     return Object.hasOwn(COURSES, saved) ? saved : 'reading';
   });
   const [section, setSection] = useState(() => savedSection(mode));
+  const [last, setLast] = useState(loadGenerated);
+  const custom = useMemo(() => last && generatedExercise(last), [last]);
   const [sounds, setSounds] = useState<SoundSettings>(loadSounds);
 
   useEffect(() => {
@@ -90,6 +98,36 @@ export default function App() {
     return <TimingLab engine={engine} offsetMs={offsetMs} onOffsetChange={changeOffset} onBack={home} />;
   }
 
+  const openGenerator = () => setRoute({ name: 'generator' });
+  const openLast = () => setRoute({ name: 'generated' });
+  const create = (options: GeneratorOptions) => {
+    const created = generate(options, last?.source);
+    saveGenerated(created);
+    setLast(created);
+    openLast();
+  };
+
+  if (route.name === 'generator') {
+    return <Generator last={last} onBack={home} onCreate={create} onResume={openLast} />;
+  }
+
+  if (route.name === 'generated' && last && custom) {
+    return (
+      <ExerciseScreen
+        key={last.source}
+        engine={engine}
+        exercise={custom}
+        sounds={sounds}
+        onChangeSounds={setSounds}
+        offsetMs={offsetMs ?? 0}
+        onBack={openGenerator}
+        onOpenSettings={openSettings}
+        generated={last.options}
+        onGenerate={create}
+      />
+    );
+  }
+
   if (route.name === 'exercise') {
     const { exercises } = COURSES[mode].sections[section];
     const exercise = exercises.find((ex) => ex.id === route.id);
@@ -125,6 +163,7 @@ export default function App() {
         save(`rt.${mode}Section`, index);
       }}
       offsetMs={offsetMs}
+      onGenerator={openGenerator}
       onOpenExercise={(id) => setRoute({ name: 'exercise', id })}
       onOpenLab={() => setRoute({ name: 'lab' })}
       onOpenSettings={openSettings}

@@ -13,6 +13,8 @@ import { TapPad } from '../components/TapPad';
 import type { Flash } from '../components/TapPad';
 import { TrainingGuide } from '../components/TrainingGuide';
 import type { Exercise } from '../content/exercise';
+import { canVary } from '../core/generator';
+import type { GeneratorOptions } from '../core/generator';
 import { planSession, pulseAccuracy } from '../core/session';
 import { beatTicks, flatten, measureTicks, noteOnsets, pulsesPerBar, secondsPerTick, totalTicks } from '../core/rhythm';
 import { inputStart, matchWindowMs, rewindScore, scoreRhythm } from '../core/scoring';
@@ -47,10 +49,12 @@ interface Props {
   onBack: () => void;
   onOpenSettings: () => void;
   onNext?: () => void;
+  generated?: GeneratorOptions;
+  onGenerate?: (options: GeneratorOptions) => void;
 }
 
 export function ExerciseScreen({
-  engine, exercise, sounds, onChangeSounds, offsetMs, onBack, onOpenSettings, onNext,
+  engine, exercise, sounds, onChangeSounds, offsetMs, onBack, onOpenSettings, onNext, generated, onGenerate,
 }: Props) {
   const { rhythm, task } = exercise;
   const ear = task.mode === 'ear';
@@ -154,7 +158,7 @@ export function ExerciseScreen({
       setCountIn(null);
       const tick = (now - seg.audioStart) / spt + seg.startTick;
       setProgress(tick);
-      if (bars >= 8) setRemaining(Math.max(0, Math.round((total - tick) * spt)));
+      if (bars >= 8 || generated) setRemaining(Math.max(0, Math.round((total - tick) * spt)));
       if (tick >= total) {
         setCurrent(undefined);
       } else {
@@ -176,7 +180,7 @@ export function ExerciseScreen({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [phase, engine, bpm, spt, flat, beatsPerBar, total, bars, windowS, offsetMs, setProgress, ear]);
+  }, [phase, engine, bpm, spt, flat, beatsPerBar, total, bars, windowS, offsetMs, setProgress, ear, generated]);
 
   const updateAttempt = (score: ScoreResult) => {
     attemptRef.current = score;
@@ -195,7 +199,7 @@ export function ExerciseScreen({
     silence();
     setResult(score);
     setResultBpm(bpm);
-    setRecord(recordResult(exercise.id, score.score, score.stars, bpm));
+    setRecord(!generated && recordResult(exercise.id, score.score, score.stars, bpm));
     setPhase('result');
   };
 
@@ -353,7 +357,7 @@ export function ExerciseScreen({
         </button>
         <div className="exercise-title">
           <h1>{exercise.title}</h1>
-          {(bars >= 8 || ear || beatsPerBar !== rhythm.time.beats) && (
+          {(generated || bars >= 8 || ear || beatsPerBar !== rhythm.time.beats) && (
             <small className="exercise-meta">
               {ear ? fmtMeasures(bars) : position}
               {beatsPerBar !== rhythm.time.beats && ' · ♩. = 1 доля'}
@@ -494,6 +498,9 @@ export function ExerciseScreen({
             <button className="primary" disabled={music.loading} onClick={() => begin('play')}>
               {phase === 'result' ? 'Ещё раз' : ear ? 'Слушать и повторить' : 'Играть'}
             </button>
+            {generated && onGenerate && canVary(generated) && (
+              <button onClick={() => onGenerate({ ...generated, bpm })}>Другой</button>
+            )}
             {phase === 'result' && onNext && result && result.stars > 0 && <button onClick={onNext}>Дальше →</button>}
           </>
         )}
